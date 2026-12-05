@@ -247,7 +247,7 @@ npm run songs:rotate -- --device cpu
 The rotation command reads the RELEASED playlist, records sources and outcomes
 under `.recordings/rotation/`, and stages eligible original/instrumental
 excerpts before replacing `public/rotation-clips/`. Songbook remains untouched.
-Publication requires at least 80% of listed sources to process successfully
+Publication requires at least half of the listed sources to process successfully
 and at least one eligible excerpt. Completed or failed videos in a resumed
 batch are not retried. A failed batch leaves the published rotation in place.
 There is no hosted refresh schedule; run this command locally when refreshing

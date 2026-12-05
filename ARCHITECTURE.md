@@ -75,7 +75,7 @@ is restricted to excerpts whose available audio variants are cached.
 `src/store/songs.ts` loads Songbook first, then the optional Fresh rotation.
 Each collection has its own version; both share the practice UI and cache.
 `songs:rotate` manually processes the RELEASED playlist into a staged batch.
-It replaces only the rotation after at least 80% of sources process successfully
+It replaces only the rotation after at least half of its sources process successfully
 and at least one excerpt passes. See the recording-tooling README for details.
 
 Settings and Real Music attempts persist in localStorage. `src/store/progress.ts`

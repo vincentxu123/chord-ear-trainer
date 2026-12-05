@@ -262,7 +262,7 @@ Real Music has two independent collections: the permanent Songbook in
 rotation reads YouTube Music's [RELEASED playlist](https://music.youtube.com/playlist?list=RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA),
 attempts every listed video with the same two-timing/two-chord-model pipeline,
 and publishes only eligible excerpts. The current rotation remains available
-until a new batch has finished, at least 80% of its sources have processed, and
+until a new batch has finished, at least half of its sources have processed, and
 it has produced at least one valid excerpt; then
 its manifest and audio replace the previous rotation. The Songbook is never
 cleared by this command. Failed videos and audit reports remain in gitignored

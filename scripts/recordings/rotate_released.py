@@ -33,11 +33,13 @@ PLAYLIST_URL = f"https://music.youtube.com/playlist?list={PLAYLIST_ID}"
 PLAYLIST_NAME = "RELEASED"
 RELEASED_MINIMUM_VIDEOS = 50
 OUTPUT = ROOT / "public" / "rotation-clips"
+# Share of playlist sources that must process before the rotation is replaced.
+MINIMUM_PROCESSED_SHARE = 0.5
 
 
 def enough_sources_processed(report: dict[str, Any], source_count: int) -> bool:
     completed = sum(song.get("status") == "completed" for song in report["songs"].values())
-    return completed >= math.ceil(source_count * 0.8)
+    return completed >= math.ceil(source_count * MINIMUM_PROCESSED_SHARE)
 
 
 def should_process_song(report: dict[str, Any], video_id: str) -> bool:
@@ -259,7 +261,7 @@ def main() -> int:
         report["finishedAt"] = datetime.now(timezone.utc).isoformat()
         report["publishedExcerpts"] = 0
         log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        print("Fewer than 80% of playlist videos processed successfully; keeping the current rotation.")
+        print(f"Fewer than {MINIMUM_PROCESSED_SHARE:.0%} of playlist videos processed successfully; keeping the current rotation.")
         return 1
 
     count = publish(

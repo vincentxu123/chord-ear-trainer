@@ -11,9 +11,9 @@ from verify_rotation_pack import verify_pack
 
 class RotationTests(unittest.TestCase):
     def test_partial_source_failure_does_not_replace_rotation(self):
-        report = {"songs": {str(index): {"status": "completed" if index < 59 else "failed"} for index in range(75)}}
+        report = {"songs": {str(index): {"status": "completed" if index < 37 else "failed"} for index in range(75)}}
         self.assertFalse(enough_sources_processed(report, 75))
-        report["songs"]["59"]["status"] = "completed"
+        report["songs"]["37"]["status"] = "completed"
         self.assertTrue(enough_sources_processed(report, 75))
 
     def test_resume_skips_failed_and_completed_sources(self):
