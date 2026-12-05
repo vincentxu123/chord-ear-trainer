@@ -4,8 +4,11 @@ from match_youtube import Candidate, core_title, evaluate, match_tracks
 from spotify_playlist import Track
 
 
-def result(video_id, title, artists, duration=None):
-    return {"resultType": "song", "videoId": video_id, "title": title, "artists": [{"name": name} for name in artists], "duration_seconds": duration}
+def result(video_id, title, artists, duration=None, kind="song", video_type=None):
+    return {
+        "resultType": kind, "videoType": video_type, "videoId": video_id, "title": title,
+        "artists": [{"name": name} for name in artists], "duration_seconds": duration,
+    }
 
 
 class TitleTests(unittest.TestCase):
@@ -76,15 +79,34 @@ class MatchTracksTests(unittest.TestCase):
         ]
         searched = []
 
-        def search(query):
-            searched.append(query)
-            return responses.get(query, [])
+        def search(query, kind):
+            searched.append((query, kind))
+            return responses.get(query, []) if kind == "songs" else []
 
         matches = match_tracks(tracks, search)
-        self.assertEqual(searched[:2], ["USISRC0001", "Phoebe Bridgers motion sickness"])
+        self.assertEqual(searched[:3], [
+            ("Phoebe Bridgers motion sickness", "videos"),
+            ("USISRC0001", "songs"),
+            ("Phoebe Bridgers motion sickness", "songs"),
+        ])
         self.assertEqual((matches[0].accepted, matches[0].candidate.video_id), (True, "album"))
         self.assertEqual((matches[1].accepted, matches[1].reason), (False, "duplicate of an earlier track"))
-        self.assertEqual((matches[2].accepted, matches[2].reason), (False, "no YouTube Music song results"))
+        self.assertEqual((matches[2].accepted, matches[2].reason), (False, "no YouTube Music results"))
+
+    def test_prefers_an_official_video_of_the_same_length(self):
+        track = Track("Too Sweet", ["Hozier"], 251)
+        videos = [
+            result("fan", "Too Sweet (Lyrics)", ["Hozier"], 251, "video", "MUSIC_VIDEO_TYPE_UGC"),
+            result("omv", "Too Sweet (Official Video)", ["Hozier"], 252, "video", "MUSIC_VIDEO_TYPE_OMV"),
+        ]
+        match = match_tracks([track], lambda query, kind: videos if kind == "videos" else [result("atv", "Too Sweet", ["Hozier"], 251)])[0]
+        self.assertEqual((match.candidate.video_id, match.candidate.kind), ("omv", "video"))
+
+    def test_falls_back_to_the_album_audio_when_the_video_runs_longer(self):
+        track = Track("We Found Love", ["Rihanna"], 215)
+        video = result("omv", "We Found Love (feat. Calvin Harris)", ["Rihanna"], 276, "video", "MUSIC_VIDEO_TYPE_OMV")
+        match = match_tracks([track], lambda query, kind: [video] if kind == "videos" else [result("atv", "We Found Love", ["Rihanna"], 215)])[0]
+        self.assertEqual((match.accepted, match.candidate.video_id, match.candidate.kind), (True, "atv", "song"))
 
 
 if __name__ == "__main__":

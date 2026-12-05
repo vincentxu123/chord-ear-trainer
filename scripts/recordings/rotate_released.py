@@ -37,6 +37,9 @@ RELEASED_MINIMUM_VIDEOS = 50
 OUTPUT = ROOT / "public" / "rotation-clips"
 # Share of playlist sources that must process before the rotation is replaced.
 MINIMUM_PROCESSED_SHARE = 0.5
+# YouTube shows its bot check after roughly 11-14 downloads in one sitting, so
+# a run stops early and the next run (e.g. the next day) resumes the batch.
+DEFAULT_MAX_DOWNLOADS = 10
 
 
 def enough_sources_processed(report: dict[str, Any], source_count: int) -> bool:
@@ -117,30 +120,83 @@ def playlist_videos() -> list[dict[str, str]]:
     return videos
 
 
-def spotify_videos(source: str, client_id: str | None) -> tuple[str, str, list[dict[str, str]], list[dict[str, Any]]]:
-    """Match a Spotify playlist to YouTube Music; return name, URL, videos and skipped tracks."""
+def track_key(track: Any) -> str:
+    return track.spotify_id or f"{track.artist}|{track.title}"
+
+
+def video_entry(match: Any) -> dict[str, str]:
+    return {
+        "id": match.candidate.video_id,
+        "title": f"{match.track.artist} - {match.track.title}",
+        "url": match.candidate.url,
+        "artist": match.track.artists[0],
+        "trackTitle": match.track.title,
+        "kind": match.candidate.kind,
+    }
+
+
+def open_batch_videos(work_root: Path, playlist_url: str) -> dict[tuple[str, str], dict[str, str]]:
+    """Videos an unfinished batch of this playlist is already processing, by (artist, title)."""
+    for path in sorted(work_root.glob("run-report-*.json"), reverse=True):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("playlistUrl") == playlist_url and not report.get("finishedAt"):
+            return {
+                (video.get("artist", ""), video.get("trackTitle", "")): video
+                for video in report.get("sourceVideos") or []
+            }
+    return {}
+
+
+def spotify_videos(
+    source: str, client_id: str | None, work_root: Path, rematch: bool = False,
+) -> tuple[str, str, list[dict[str, str]], list[dict[str, Any]]]:
+    """Match a Spotify playlist to YouTube Music; return name, URL, videos and skipped tracks.
+
+    Matches are saved per playlist so later runs search YouTube Music only for
+    tracks added since, and tracks an open batch already uses keep their video.
+    """
     from match_youtube import match_tracks
     from spotify_playlist import load_playlist
 
     playlist = load_playlist(source, client_id)
-    print(f"{playlist.name} contains {len(playlist.tracks)} tracks; matching on YouTube Music...", flush=True)
-    matches = match_tracks(playlist.tracks)
+    cache_path = work_root / f"matches-{hashlib.sha256(playlist.url.encode('utf-8')).hexdigest()[:10]}.json"
+    cached: dict[str, Any] = {}
+    if cache_path.is_file() and not rematch:
+        cached = json.loads(cache_path.read_text(encoding="utf-8")).get("tracks", {})
+    in_progress = {} if rematch else open_batch_videos(work_root, playlist.url)
+    for track in playlist.tracks:
+        video = in_progress.get((track.artists[0], track.title))
+        if video and track_key(track) not in cached:
+            cached[track_key(track)] = {"video": video}
+    pending = [track for track in playlist.tracks if track_key(track) not in cached]
+    print(
+        f"{playlist.name} contains {len(playlist.tracks)} tracks; "
+        f"{len(playlist.tracks) - len(pending)} already matched, searching YouTube Music for {len(pending)}...",
+        flush=True,
+    )
+    for match in match_tracks(pending) if pending else []:
+        cached[track_key(match.track)] = {"video": video_entry(match)} if match.accepted and match.candidate else {"skipped": match.to_json()}
+    work_root.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps({
+        "playlistUrl": playlist.url,
+        "tracks": {track_key(track): cached[track_key(track)] for track in playlist.tracks},
+    }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
     videos: list[dict[str, str]] = []
     skipped: list[dict[str, Any]] = []
-    for match in matches:
-        if match.accepted and match.candidate:
-            videos.append({
-                "id": match.candidate.video_id,
-                "title": f"{match.track.artist} - {match.track.title}",
-                "url": match.candidate.url,
-                "artist": match.track.artists[0],
-                "trackTitle": match.track.title,
-            })
+    seen: set[str] = set()
+    for track in playlist.tracks:
+        entry = cached[track_key(track)]
+        if "video" in entry and entry["video"]["id"] not in seen:
+            seen.add(entry["video"]["id"])
+            videos.append(entry["video"])
+        elif "video" in entry:
+            skipped.append({"track": track.to_json(), "accepted": False, "reason": "duplicate of an earlier track"})
         else:
-            skipped.append(match.to_json())
-    print(f"Matched {len(videos)} of {len(matches)} tracks", flush=True)
+            skipped.append(entry["skipped"])
+    print(f"Matched {len(videos)} of {len(playlist.tracks)} tracks", flush=True)
     if not videos:
-        raise RuntimeError("No playlist tracks matched a YouTube Music song")
+        raise RuntimeError("No playlist tracks matched a YouTube Music upload")
     return playlist.name, playlist.url, videos, skipped
 
 
@@ -218,19 +274,28 @@ def main() -> int:
         help="Use a Spotify playlist link/URI/ID, or a .txt file of 'Artist - Title' lines, instead of RELEASED",
     )
     parser.add_argument("--client-id", help="Spotify client ID (default: SPOTIFY_CLIENT_ID)")
+    parser.add_argument("--rematch", action="store_true", help="Search YouTube Music again for every Spotify track")
     parser.add_argument("--pause-min", type=float, default=20.0, help="Minimum seconds to wait between downloads")
     parser.add_argument("--pause-max", type=float, default=60.0, help="Maximum seconds to wait between downloads; 0 disables")
+    parser.add_argument(
+        "--max-downloads",
+        type=int,
+        default=DEFAULT_MAX_DOWNLOADS,
+        help="Stop after this many downloads and leave the batch open for the next run; 0 disables",
+    )
     parser.add_argument("--work-root", type=Path, default=DEFAULT_WORK_ROOT / "rotation")
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
     if args.pause_max > 0 and not 0 <= args.pause_min <= args.pause_max:
         raise SystemExit("--pause-min must be between 0 and --pause-max")
+    if args.max_downloads < 0:
+        raise SystemExit("--max-downloads must be 0 or more")
 
     today = datetime.now().astimezone().date()
     work_root = args.work_root.expanduser().resolve()
     skipped: list[dict[str, Any]] = []
     if args.spotify:
-        playlist_name, playlist_url, videos, skipped = spotify_videos(args.spotify, args.client_id)
+        playlist_name, playlist_url, videos, skipped = spotify_videos(args.spotify, args.client_id, work_root, args.rematch)
     else:
         playlist_name, playlist_url = PLAYLIST_NAME, PLAYLIST_URL
         videos = playlist_videos()
@@ -284,6 +349,17 @@ def main() -> int:
         if not should_process_song(report, video["id"]):
             print(f"[{index}/{len(videos)}] Already attempted: {video['title']}", flush=True)
             continue
+        if args.max_downloads and downloads_started >= args.max_downloads:
+            remaining = sum(should_process_song(report, item["id"]) for item in videos)
+            report["pausedAt"] = datetime.now(timezone.utc).isoformat()
+            log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            completed = sum(song.get("status") == "completed" for song in report["songs"].values())
+            print(
+                f"Reached {args.max_downloads} downloads for this run; {completed} of {len(videos)} songs done, "
+                f"{remaining} left. Run the same command tomorrow to continue this batch.",
+                flush=True,
+            )
+            return 0
         if downloads_started and args.pause_max > 0:
             pause = random.uniform(args.pause_min, args.pause_max)
             print(f"Waiting {pause:.0f}s before the next download...", flush=True)

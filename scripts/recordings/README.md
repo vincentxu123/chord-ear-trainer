@@ -258,7 +258,8 @@ it open, without recording the blocked song, so the next run of the same
 sources resumes from that song on any later day. Batches closed by a block
 before this rule existed are reopened the same way. Downloads are spaced by a
 random 20–60 second pause (`--pause-min`, `--pause-max`; `--pause-max 0`
-disables it).
+disables it). A run stops after 10 downloads (`--max-downloads`; `0` disables
+it), records `pausedAt`, and leaves the batch open for the next run.
 
 `--max-songs N` limits processing to the first N sources and bypasses the
 50-video check. It can still publish a replacement rotation; use
@@ -280,10 +281,15 @@ npm run songs:rotate -- --spotify <playlist link, URI or ID> --device cpu
 (Authorization Code with PKCE, `SPOTIFY_CLIENT_ID`, redirect
 `http://127.0.0.1:8888/callback`; token cached in `.recordings/spotify/`).
 Development Mode only returns items for playlists the user owns or
-collaborates on. `match_youtube.py` searches YouTube Music's song results
-(ISRC first, then artist and title) and accepts a candidate only when the
-title, artist and duration (within 4 seconds) agree and it is not an
-unrequested live, remix, sped-up or similar version. Unmatched tracks are
+collaborates on. `match_youtube.py` first searches YouTube Music videos for
+an official music video (`MUSIC_VIDEO_TYPE_OMV`), then its song results (ISRC
+first, then artist and title), and accepts a candidate only when the title,
+artist and duration (within 4 seconds) agree and it is not an unrequested live,
+remix, sped-up or similar version. Music videos with intros or outros fail the
+duration check and fall back to the album audio. Matches are saved in
+`.recordings/rotation/matches-<key>.json`; later runs search only for tracks
+not saved there, and tracks an open batch already uses keep that batch's
+video. `--rematch` ignores the saved matches. Unmatched tracks are
 recorded under `unmatchedTracks` in the run report. Matched tracks keep
 Spotify's artist and title. The manifest stores `playlistName` and
 `playlistUrl`; the 50-video minimum applies only to RELEASED.

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Match playlist tracks to official YouTube Music song uploads.
 
-Searches YouTube Music's "songs" results, which are album audio uploads rather
-than music videos, and accepts a candidate only when the title, artist and
-(when known) duration agree. Uncertain tracks stay unmatched instead of
-guessing; the report lists the best rejected candidate for review.
+Prefers an official music video whose audio matches the track's length, since
+those are the same kind of upload as the RELEASED playlist; otherwise falls
+back to YouTube Music's "songs" results (the auto-generated album audio
+uploads). A candidate is accepted only when the title, artist and (when known)
+duration agree. Uncertain tracks stay unmatched instead of guessing; the report
+lists the best rejected candidate for review.
 """
 
 from __future__ import annotations
@@ -37,6 +39,9 @@ CROSS_SCRIPT_DURATION_TOLERANCE_SEC = 3.0
 FEATURE = re.compile(r"\s*[\(\[（]?\s*(?:feat\.?|ft\.?|featuring|with)\s+[^\)\]）]*[\)\]）]?", re.IGNORECASE)
 BRACKETS = re.compile(r"\s*[\(\[（【][^\)\]）】]*[\)\]）】]")
 DASH_SUFFIX = re.compile(r"\s+[-–—]\s+.*$")
+# Label-uploaded music videos. Fan uploads (UGC) and auto-generated album audio
+# (ATV) are not treated as official videos.
+OFFICIAL_VIDEO_TYPE = "MUSIC_VIDEO_TYPE_OMV"
 NON_WORD = re.compile(r"[^\w\s]")
 SPACE = re.compile(r"\s+")
 
@@ -48,6 +53,7 @@ class Candidate:
     artists: list[str]
     duration_sec: float | None
     album: str | None = None
+    kind: str = "song"
 
     @property
     def url(self) -> str:
@@ -75,6 +81,7 @@ class Match:
                 "artists": self.candidate.artists,
                 "durationSec": self.candidate.duration_sec,
                 "album": self.candidate.album,
+                "kind": self.candidate.kind,
             },
         }
 
@@ -187,7 +194,10 @@ def parse_results(results: Iterable[dict[str, Any]]) -> list[Candidate]:
     candidates: list[Candidate] = []
     for result in results:
         video_id = result.get("videoId")
-        if not video_id or result.get("resultType", "song") != "song":
+        kind = result.get("resultType", "song")
+        if not video_id or kind not in ("song", "video"):
+            continue
+        if kind == "video" and result.get("videoType") != OFFICIAL_VIDEO_TYPE:
             continue
         artists = [artist.get("name") for artist in result.get("artists") or [] if isinstance(artist, dict) and artist.get("name")]
         candidates.append(Candidate(
@@ -196,34 +206,42 @@ def parse_results(results: Iterable[dict[str, Any]]) -> list[Candidate]:
             artists=artists,
             duration_sec=result.get("duration_seconds"),
             album=(result.get("album") or {}).get("name") if isinstance(result.get("album"), dict) else None,
+            kind=kind,
         ))
     return candidates
 
 
-def youtube_music_search() -> Callable[[str], list[dict[str, Any]]]:
+Search = Callable[[str, str], list[dict[str, Any]]]
+
+
+def youtube_music_search() -> Search:
     from ytmusicapi import YTMusic
 
     client = YTMusic()
-    return lambda query: client.search(query, filter="songs", limit=10)
+    return lambda query, kind: client.search(query, filter=kind, limit=10)
 
 
-def match_track(track: Track, search: Callable[[str], list[dict[str, Any]]]) -> Match:
-    queries = [f"{track.artists[0]} {core_title(track.title) or track.title}"]
-    if track.isrc:
-        queries.insert(0, track.isrc)
-    best: Match | None = None
-    for query in queries:
-        for candidate in parse_results(search(query)):
-            score, accepted, reason = evaluate(track, candidate)
-            match = Match(track, candidate, score, accepted, reason)
-            if best is None or (accepted, score) > (best.accepted, best.score):
-                best = match
+def best_of(track: Track, results: Iterable[dict[str, Any]], best: Match | None) -> Match | None:
+    for candidate in parse_results(results):
+        score, accepted, reason = evaluate(track, candidate)
+        if best is None or (accepted, score) > (best.accepted, best.score):
+            best = Match(track, candidate, score, accepted, reason)
+    return best
+
+
+def match_track(track: Track, search: Search) -> Match:
+    text_query = f"{track.artists[0]} {core_title(track.title) or track.title}"
+    best = best_of(track, search(text_query, "videos"), None)
+    if best is not None and best.accepted:
+        return best
+    for query in ([track.isrc] if track.isrc else []) + [text_query]:
+        best = best_of(track, search(query, "songs"), best)
         if best is not None and best.accepted:
             return best
-    return best or Match(track, None, 0.0, False, "no YouTube Music song results")
+    return best or Match(track, None, 0.0, False, "no YouTube Music results")
 
 
-def match_tracks(tracks: Iterable[Track], search: Callable[[str], list[dict[str, Any]]] | None = None) -> list[Match]:
+def match_tracks(tracks: Iterable[Track], search: Search | None = None) -> list[Match]:
     search = search or youtube_music_search()
     matches: list[Match] = []
     seen_videos: set[str] = set()
@@ -241,7 +259,7 @@ def print_matches(matches: list[Match]) -> None:
     for index, match in enumerate(matches, 1):
         track = f"{match.track.artist} - {match.track.title}"
         if match.accepted and match.candidate:
-            print(f"{index:02d}. OK   {track}\n         -> {match.candidate.url}  ({match.reason})")
+            print(f"{index:02d}. OK   {track}\n         -> {match.candidate.kind} {match.candidate.url}  ({match.reason})")
         else:
             found = f" [best: {', '.join(match.candidate.artists)} - {match.candidate.title}]" if match.candidate else ""
             print(f"{index:02d}. SKIP {track}\n         {match.reason}{found}")

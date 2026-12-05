@@ -271,7 +271,9 @@ Videos that fail in a batch are recorded and skipped; a resumed batch does not
 attempt them again. If YouTube blocks downloads, the batch stays open: run the
 same command later, on any day, to resume from the blocked song. A random
 20–60 second pause between downloads (`--pause-min`, `--pause-max`; `--pause-max 0`
-disables it) makes a long batch less likely to be blocked.
+disables it) makes a long batch less likely to be blocked. Each run stops after
+10 downloads (`--max-downloads`; `0` disables it) and leaves the batch open, so
+a large playlist finishes over several daily runs of the same command.
 
 ```powershell
 npm run songs:rotate -- --list-only
@@ -289,9 +291,11 @@ then commit and push the updated rotation when ready.
 #### Spotify playlists (experimental)
 
 `--spotify` builds the rotation from a Spotify playlist instead of RELEASED.
-Each track is matched to a YouTube Music song upload by title, artist and
-duration; tracks without a confident match are skipped and listed in the run
-report. Spotify only shares the tracks of playlists you own or collaborate on,
+Each track is matched by title, artist and duration to the official music
+video when its length matches the track, otherwise to YouTube Music's album
+audio upload; tracks without a confident match are skipped and listed in the
+run report. Matches are saved per playlist, so later runs only search for newly
+added tracks (`--rematch` searches everything again). Spotify only shares the tracks of playlists you own or collaborate on,
 so copy songs from editorial playlists into one of your own first.
 
 One-time setup: create an app at developer.spotify.com (the app owner needs

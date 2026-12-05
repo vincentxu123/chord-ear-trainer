@@ -5,7 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from download_youtube import YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
-from rotate_released import enough_sources_processed, find_resumable_report, main, publish, should_process_song
+from match_youtube import Candidate, Match
+from rotate_released import enough_sources_processed, find_resumable_report, main, publish, should_process_song, spotify_videos
+from spotify_playlist import Playlist, Track
 from verify_rotation_pack import verify_pack
 
 
@@ -104,6 +106,45 @@ class RotationTests(unittest.TestCase):
             ])
             self.assertEqual(len(list(work.glob("run-report-*.json"))), 1)
             self.assertEqual((output / "manifest.json").read_text(encoding="utf-8"), '{"clips": []}')
+
+    def test_download_cap_leaves_the_batch_open_for_the_next_run(self):
+        videos = [{"id": name, "title": name, "url": f"https://www.youtube.com/watch?v={name}"} for name in ("a", "b", "c")]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            argv = ["rotate_released.py", "--max-songs", "3", "--max-downloads", "2", "--work-root", str(work), "--output", str(Path(directory) / "out")]
+            with patch("rotate_released.playlist_videos", return_value=videos),                  patch("rotate_released.subprocess.run", return_value=Mock(returncode=0)) as run,                  patch("rotate_released.time.sleep"),                  patch("sys.argv", argv):
+                self.assertEqual(main(), 0)
+            self.assertEqual(run.call_count, 2)
+            report = json.loads(next(work.glob("run-report-*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(list(report["songs"]), ["a", "b"])
+            self.assertIn("pausedAt", report)
+            self.assertNotIn("finishedAt", report)
+
+    def test_spotify_matches_are_saved_and_open_batches_keep_their_videos(self):
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        tracks = [Track("One", ["A"], 200, spotify_id="1"), Track("Two", ["B"], 200, spotify_id="2"), Track("Three", ["C"], 200, spotify_id="3")]
+
+        def matched(pending, search=None):
+            return [Match(track, Candidate(f"new-{track.title}", track.title, track.artists, 200, kind="video"), 1.0, True, "ok") for track in pending]
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            # An open batch already downloading track One from its album audio.
+            (work / "run-report-2026-12-04-old.json").write_text(json.dumps({
+                "playlistUrl": url,
+                "sourceVideos": [{"id": "old-one", "title": "A - One", "url": "u", "artist": "A", "trackTitle": "One"}],
+                "songs": {},
+            }), encoding="utf-8")
+            with patch("spotify_playlist.load_playlist", return_value=Playlist("Mine", url, tracks[:2])),                  patch("match_youtube.match_tracks", side_effect=matched) as search:
+                _, _, videos, _ = spotify_videos(url, None, work)
+            self.assertEqual([video["id"] for video in videos], ["old-one", "new-Two"])
+            self.assertEqual([track.title for track in search.call_args.args[0]], ["Two"])
+
+            # The next run searches only the track added since.
+            with patch("spotify_playlist.load_playlist", return_value=Playlist("Mine", url, tracks)),                  patch("match_youtube.match_tracks", side_effect=matched) as search:
+                _, _, videos, _ = spotify_videos(url, None, work)
+            self.assertEqual([video["id"] for video in videos], ["old-one", "new-Two", "new-Three"])
+            self.assertEqual([track.title for track in search.call_args.args[0]], ["Three"])
 
     def test_reopens_batches_closed_by_an_earlier_block(self):
         with tempfile.TemporaryDirectory() as directory:
