@@ -65,6 +65,8 @@ removes an excerpt from Learn; All allows reviewing it again.
 - [x] Move the Real Music practice queue into a separate progress pane
 - [x] Separate the hand-picked songbook from a manual RELEASED rotation
 - [x] Add a local command for refreshing the RELEASED rotation
+- [x] Build the rotation from a Spotify playlist matched to YouTube Music (experimental)
+- [ ] Decide whether Spotify playlists replace RELEASED as the rotation source
 - [x] Add an in-browser bass boost / bass solo control for recorded clips
 - [ ] Keep separated bass stems and transcribe the bass line in the recording pipeline
 - [ ] Train a more accurate chord-detection model
@@ -281,6 +283,27 @@ download is blocked or too few sources succeed, the existing rotation remains
 in place. After reviewing the generated changes, run the normal tests/build,
 then commit and push the updated rotation when ready.
 
+#### Spotify playlists (experimental)
+
+`--spotify` builds the rotation from a Spotify playlist instead of RELEASED.
+Each track is matched to a YouTube Music song upload by title, artist and
+duration; tracks without a confident match are skipped and listed in the run
+report. Spotify only shares the tracks of playlists you own or collaborate on,
+so copy songs from editorial playlists into one of your own first.
+
+One-time setup: create an app at developer.spotify.com (the app owner needs
+Premium), add `http://127.0.0.1:8888/callback` as a redirect URI, and set
+`SPOTIFY_CLIENT_ID`. The first run opens a browser to authorize access.
+
+```powershell
+$env:SPOTIFY_CLIENT_ID = "<client id>"
+npm run songs:rotate -- --spotify https://open.spotify.com/playlist/<id> --list-only
+npm run songs:rotate -- --spotify https://open.spotify.com/playlist/<id> --device cpu
+```
+
+`--list-only` shows the matches without downloading audio. The app's Real
+Music header links to whichever playlist produced the current rotation.
+
 ## Scripts
 
 | Command | Description |
@@ -294,7 +317,7 @@ then commit and push the updated rotation when ready.
 | `npm run clips:qc` | Offline: re-validate the clip library using the Windows `.venv-qc`; see the architecture guide for macOS/Linux |
 | `npm run songs:process` | Offline: analyze one recording, publish agreed windows, then write an audit report. Optional `--chord-audio instrumental` |
 | `npm run songs:youtube` | Offline: download one permitted YouTube recording, then run `songs:process`. Same `--chord-audio` flag |
-| `npm run songs:rotate` | Offline: manually refresh the RELEASED rotation; `--list-only` lists sources without downloading audio |
+| `npm run songs:rotate` | Offline: manually refresh the RELEASED rotation; `--spotify PLAYLIST` uses a Spotify playlist instead; `--list-only` lists sources without downloading audio |
 | `npm run songs:export` | Offline: export strictly agreed recording candidates into `public/song-clips/` |
 | `npm run songs:instrumentals` | Offline: add vocal-free variants to already-published song excerpts |
 | `npm run songs:setup` | Create or update the complete recording-analysis Python environment |

@@ -264,6 +264,31 @@ Review the report and resulting assets, then run tests/build and commit/push
 the intended rotation changes. `--list-only` still accesses the playlist, but
 does not download audio or publish excerpts.
 
+### Spotify playlist source (experimental)
+
+```bash
+npm run songs:rotate -- --spotify <playlist link, URI or ID> --list-only
+npm run songs:rotate -- --spotify <playlist link, URI or ID> --device cpu
+```
+
+`spotify_playlist.py` reads the playlist through the Spotify Web API
+(Authorization Code with PKCE, `SPOTIFY_CLIENT_ID`, redirect
+`http://127.0.0.1:8888/callback`; token cached in `.recordings/spotify/`).
+Development Mode only returns items for playlists the user owns or
+collaborates on. `match_youtube.py` searches YouTube Music's song results
+(ISRC first, then artist and title) and accepts a candidate only when the
+title, artist and duration (within 4 seconds) agree and it is not an
+unrequested live, remix, sped-up or similar version. Unmatched tracks are
+recorded under `unmatchedTracks` in the run report. Matched tracks keep
+Spotify's artist and title. The manifest stores `playlistName` and
+`playlistUrl`; the 50-video minimum applies only to RELEASED.
+
+A `.txt` file of `Artist - Title` lines can stand in for a playlist during
+trials (`--spotify mine.txt --output .recordings/rotation-trial`); the
+verifier rejects such a pack for publishing. Run
+`python match_youtube.py <source> --report matches.json` from this folder (with
+the virtualenv active) to inspect matches on their own.
+
 ## Backfill existing published excerpts
 
 When a checkout contains published song excerpts but not their original

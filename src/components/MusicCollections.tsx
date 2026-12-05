@@ -1,6 +1,9 @@
 import { useSettings } from '../store/settings';
 import { useSongs } from '../store/songs';
 
+const RELEASED_NAME = 'RELEASED';
+const RELEASED_URL = 'https://music.youtube.com/playlist?list=RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA';
+
 export function MusicCollections() {
   const collection = useSettings((state) => state.songCollection);
   const setCollection = useSettings((state) => state.setSongCollection);
@@ -8,6 +11,8 @@ export function MusicCollections() {
   const setSongDifficulty = useSettings((state) => state.setSongDifficulty);
   const entries = useSongs((state) => state.entries);
   const refreshedAt = useSongs((state) => state.rotationRefreshedAt);
+  const playlistName = useSongs((state) => state.rotationPlaylistName) ?? RELEASED_NAME;
+  const playlistUrl = useSongs((state) => state.rotationPlaylistUrl) ?? RELEASED_URL;
   const rotating = entries.filter((entry) => entry.collection === 'rotation');
   const manual = entries.filter((entry) => entry.collection !== 'rotation');
   const refreshDate = refreshedAt
@@ -25,12 +30,12 @@ export function MusicCollections() {
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="text-base font-semibold text-white">Real Music</h2>
         <a
-          href="https://music.youtube.com/playlist?list=RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA"
+          href={playlistUrl}
           target="_blank"
           rel="noreferrer"
-          className="text-xs font-medium text-slate-400 underline-offset-4 hover:text-slate-200 hover:underline"
+          className="max-w-[60%] truncate text-xs font-medium text-slate-400 underline-offset-4 hover:text-slate-200 hover:underline"
         >
-          RELEASED ↗
+          {playlistName} ↗
         </a>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:gap-3">

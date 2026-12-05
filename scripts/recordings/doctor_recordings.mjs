@@ -33,7 +33,7 @@ if (existsSync(python)) {
     [
       'import importlib.util, json, sys',
       'import torch',
-      'modules = ["torch", "torchaudio", "demucs", "beat_this", "lv_chordia", "librosa", "yt_dlp", "transformers", "huggingface_hub", "madmom"]',
+      'modules = ["torch", "torchaudio", "demucs", "beat_this", "lv_chordia", "librosa", "yt_dlp", "ytmusicapi", "transformers", "huggingface_hub", "madmom"]',
       'missing = [name for name in modules if importlib.util.find_spec(name) is None]',
       'device = "cuda" if torch.cuda.is_available() else "cpu"',
       'if device == "cpu" and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():',

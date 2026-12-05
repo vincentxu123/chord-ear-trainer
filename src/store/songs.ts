@@ -22,6 +22,8 @@ interface SongStore {
   rotationVersion: string;
   rotationRefreshedAt: string | null;
   rotationSourceCount: number;
+  rotationPlaylistName: string | null;
+  rotationPlaylistUrl: string | null;
   totalBytes: number;
   cachedIds: Set<string>;
   cachedCount: number;
@@ -90,6 +92,8 @@ export const useSongs = create<SongStore>((set, get) => ({
   rotationVersion: '',
   rotationRefreshedAt: null,
   rotationSourceCount: 0,
+  rotationPlaylistName: null,
+  rotationPlaylistUrl: null,
   totalBytes: 0,
   cachedIds: new Set(),
   cachedCount: 0,
@@ -139,6 +143,8 @@ export const useSongs = create<SongStore>((set, get) => ({
         rotationVersion,
         rotationRefreshedAt: rotation?.refreshedAt ?? null,
         rotationSourceCount: rotation?.sourceCount ?? 0,
+        rotationPlaylistName: rotation?.playlistName ?? null,
+        rotationPlaylistUrl: rotation?.playlistUrl ?? null,
         totalBytes: (manifest.totalBytes ?? 0) + (rotation?.totalBytes ?? 0),
         cachedIds,
         cachedCount: cachedIds.size,

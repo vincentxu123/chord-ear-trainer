@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Match playlist tracks to official YouTube Music song uploads.
+
+Searches YouTube Music's "songs" results, which are album audio uploads rather
+than music videos, and accepts a candidate only when the title, artist and
+(when known) duration agree. Uncertain tracks stay unmatched instead of
+guessing; the report lists the best rejected candidate for review.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import unicodedata
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from spotify_playlist import Track, load_playlist
+
+
+TITLE_THRESHOLD = 0.82
+ARTIST_THRESHOLD = 0.8
+DURATION_TOLERANCE_SEC = 4.0
+UNKNOWN_DURATION_TITLE_THRESHOLD = 0.92
+VERSION_WORDS = (
+    "live", "remix", "mix", "acoustic", "instrumental", "karaoke", "cover", "sped up",
+    "slowed", "reverb", "nightcore", "8d", "demo", "edit", "version", "remaster", "mashup",
+)
+FEATURE = re.compile(r"\s*[\(\[]?\s*(?:feat\.?|ft\.?|featuring|with)\s+[^\)\]]*[\)\]]?", re.IGNORECASE)
+BRACKETS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+DASH_SUFFIX = re.compile(r"\s+[-–—]\s+.*$")
+NON_WORD = re.compile(r"[^\w\s]")
+SPACE = re.compile(r"\s+")
+
+
+@dataclass
+class Candidate:
+    video_id: str
+    title: str
+    artists: list[str]
+    duration_sec: float | None
+    album: str | None = None
+
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/watch?v={self.video_id}"
+
+
+@dataclass
+class Match:
+    track: Track
+    candidate: Candidate | None
+    score: float
+    accepted: bool
+    reason: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "track": self.track.to_json(),
+            "accepted": self.accepted,
+            "reason": self.reason,
+            "score": round(self.score, 3),
+            "candidate": None if self.candidate is None else {
+                "videoId": self.candidate.video_id,
+                "url": self.candidate.url,
+                "title": self.candidate.title,
+                "artists": self.candidate.artists,
+                "durationSec": self.candidate.duration_sec,
+                "album": self.candidate.album,
+            },
+        }
+
+
+def fold(value: str) -> str:
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    value = NON_WORD.sub(" ", value.lower().replace("&", " and "))
+    return SPACE.sub(" ", value).strip()
+
+
+def core_title(value: str) -> str:
+    """Strip featured artists, bracketed qualifiers and " - Remastered"-style suffixes."""
+    value = FEATURE.sub("", value)
+    value = BRACKETS.sub("", value)
+    value = DASH_SUFFIX.sub("", value)
+    return fold(value)
+
+
+def version_words(value: str) -> set[str]:
+    folded = f" {fold(value)} "
+    return {word for word in VERSION_WORDS if f" {word} " in folded}
+
+
+def similarity(left: str, right: str) -> float:
+    if not left or not right:
+        return 0.0
+    if left == right:
+        return 1.0
+    return SequenceMatcher(None, left, right).ratio()
+
+
+def artist_score(track_artists: Iterable[str], candidate_artists: Iterable[str]) -> float:
+    """Best similarity between any track artist and any candidate artist."""
+    candidates = [fold(artist) for artist in candidate_artists]
+    best = 0.0
+    for artist in track_artists:
+        folded = fold(artist)
+        for candidate in candidates:
+            best = max(best, similarity(folded, candidate))
+            if folded and candidate and (folded in candidate.split(" and ") or candidate in folded.split(" and ")):
+                best = 1.0
+    return best
+
+
+def evaluate(track: Track, candidate: Candidate) -> tuple[float, bool, str]:
+    title = similarity(core_title(track.title), core_title(candidate.title))
+    artist = artist_score(track.artists, candidate.artists)
+    unexpected = version_words(candidate.title) - version_words(track.title)
+    duration_gap = (
+        abs(track.duration_sec - candidate.duration_sec)
+        if track.duration_sec is not None and candidate.duration_sec is not None
+        else None
+    )
+    score = 0.55 * title + 0.35 * artist
+    if duration_gap is not None:
+        score += 0.10 * max(0.0, 1 - duration_gap / 20)
+    if unexpected:
+        return score, False, f"different version ({', '.join(sorted(unexpected))})"
+    if artist < ARTIST_THRESHOLD:
+        return score, False, f"artist mismatch ({artist:.2f})"
+    if duration_gap is None:
+        if title < UNKNOWN_DURATION_TITLE_THRESHOLD:
+            return score, False, f"title mismatch ({title:.2f}) without a duration to confirm"
+        return score, True, "title and artist match; duration unknown"
+    if title < TITLE_THRESHOLD:
+        return score, False, f"title mismatch ({title:.2f})"
+    if duration_gap > DURATION_TOLERANCE_SEC:
+        return score, False, f"duration differs by {duration_gap:.0f}s"
+    return score, True, f"title, artist and duration match (±{duration_gap:.0f}s)"
+
+
+def parse_results(results: Iterable[dict[str, Any]]) -> list[Candidate]:
+    candidates: list[Candidate] = []
+    for result in results:
+        video_id = result.get("videoId")
+        if not video_id or result.get("resultType", "song") != "song":
+            continue
+        artists = [artist.get("name") for artist in result.get("artists") or [] if isinstance(artist, dict) and artist.get("name")]
+        candidates.append(Candidate(
+            video_id=video_id,
+            title=str(result.get("title") or ""),
+            artists=artists,
+            duration_sec=result.get("duration_seconds"),
+            album=(result.get("album") or {}).get("name") if isinstance(result.get("album"), dict) else None,
+        ))
+    return candidates
+
+
+def youtube_music_search() -> Callable[[str], list[dict[str, Any]]]:
+    from ytmusicapi import YTMusic
+
+    client = YTMusic()
+    return lambda query: client.search(query, filter="songs", limit=10)
+
+
+def match_track(track: Track, search: Callable[[str], list[dict[str, Any]]]) -> Match:
+    queries = [f"{track.artists[0]} {core_title(track.title) or track.title}"]
+    if track.isrc:
+        queries.insert(0, track.isrc)
+    best: Match | None = None
+    for query in queries:
+        for candidate in parse_results(search(query)):
+            score, accepted, reason = evaluate(track, candidate)
+            match = Match(track, candidate, score, accepted, reason)
+            if best is None or (accepted, score) > (best.accepted, best.score):
+                best = match
+        if best is not None and best.accepted:
+            return best
+    return best or Match(track, None, 0.0, False, "no YouTube Music song results")
+
+
+def match_tracks(tracks: Iterable[Track], search: Callable[[str], list[dict[str, Any]]] | None = None) -> list[Match]:
+    search = search or youtube_music_search()
+    matches: list[Match] = []
+    seen_videos: set[str] = set()
+    for track in tracks:
+        match = match_track(track, search)
+        if match.accepted and match.candidate and match.candidate.video_id in seen_videos:
+            match = Match(track, match.candidate, match.score, False, "duplicate of an earlier track")
+        if match.accepted and match.candidate:
+            seen_videos.add(match.candidate.video_id)
+        matches.append(match)
+    return matches
+
+
+def print_matches(matches: list[Match]) -> None:
+    for index, match in enumerate(matches, 1):
+        track = f"{match.track.artist} - {match.track.title}"
+        if match.accepted and match.candidate:
+            print(f"{index:02d}. OK   {track}\n         -> {match.candidate.url}  ({match.reason})")
+        else:
+            found = f" [best: {', '.join(match.candidate.artists)} - {match.candidate.title}]" if match.candidate else ""
+            print(f"{index:02d}. SKIP {track}\n         {match.reason}{found}")
+    accepted = sum(match.accepted for match in matches)
+    print(f"Matched {accepted} of {len(matches)} tracks")
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", help="Spotify playlist link, URI or ID, or a .txt file of 'Artist - Title' lines")
+    parser.add_argument("--client-id")
+    parser.add_argument("--report", type=Path, help="Write the full match report as JSON")
+    args = parser.parse_args()
+    playlist = load_playlist(args.source, args.client_id)
+    print(f"{playlist.name}: {len(playlist.tracks)} tracks", flush=True)
+    matches = match_tracks(playlist.tracks)
+    print_matches(matches)
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps({
+            "playlist": {"name": playlist.name, "url": playlist.url},
+            "matches": [match.to_json() for match in matches],
+        }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

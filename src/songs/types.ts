@@ -23,5 +23,7 @@ export interface SongClipManifest {
   totalBytes?: number;
   refreshedAt?: string;
   sourceCount?: number;
+  playlistUrl?: string;
+  playlistName?: string;
   clips: SongClipManifestEntry[];
 }

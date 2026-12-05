@@ -8,7 +8,12 @@ import json
 from pathlib import Path
 
 from export_candidates import library_metadata
-from rotate_released import OUTPUT, PLAYLIST_URL
+from rotate_released import OUTPUT, PLAYLIST_URL, RELEASED_MINIMUM_VIDEOS
+
+
+def valid_playlist_url(value: object) -> bool:
+    """RELEASED, or a Spotify playlist; local .txt sources are for trials, not publishing."""
+    return value == PLAYLIST_URL or (isinstance(value, str) and value.startswith("https://open.spotify.com/playlist/"))
 
 
 def verify_pack(output: Path) -> tuple[int, int]:
@@ -16,7 +21,9 @@ def verify_pack(output: Path) -> tuple[int, int]:
     entries = manifest.get("clips")
     if not isinstance(entries, list) or not entries:
         raise ValueError("Rotation manifest has no excerpts")
-    if manifest.get("playlistUrl") != PLAYLIST_URL or manifest.get("sourceCount", 0) < 50:
+    playlist_url = manifest.get("playlistUrl")
+    minimum_sources = RELEASED_MINIMUM_VIDEOS if playlist_url == PLAYLIST_URL else 1
+    if not valid_playlist_url(playlist_url) or manifest.get("sourceCount", 0) < minimum_sources:
         raise ValueError("Rotation manifest has an invalid playlist or source count")
     if not manifest.get("refreshedAt"):
         raise ValueError("Rotation manifest has no refresh timestamp")

@@ -84,6 +84,46 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(report["publishedExcerpts"], 0)
             self.assertEqual((output / "manifest.json").read_text(encoding="utf-8"), '{"clips": []}')
 
+    def test_spotify_source_passes_track_metadata_and_names_the_playlist(self):
+        url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        videos = [{
+            "id": "vid", "title": "Hozier - Too Sweet", "url": "https://www.youtube.com/watch?v=vid",
+            "artist": "Hozier", "trackTitle": "Too Sweet",
+        }]
+        skipped = [{"track": {"title": "Gone", "artists": ["Nobody"]}, "reason": "no YouTube Music song results"}]
+
+        def fake_run(command, check, **kwargs):
+            if command[0] == "ffprobe":
+                return Mock(stdout="1.0\n")
+            staging = Path(command[command.index("--output") + 1])
+            (staging / "a.mp3").write_bytes(b"original")
+            (staging / "a-instrumental.mp3").write_bytes(b"instrumental")
+            (staging / "manifest.json").write_text(json.dumps({"clips": [{
+                "id": "a", "file": "a.mp3", "instrumentalFile": "a-instrumental.mp3",
+                "measureChordCounts": [1, 1, 1, 1], "chords": [{"rootPc": 0, "quality": "maj"}],
+                "cueTimesSec": [0], "durationSec": 1,
+            }]}), encoding="utf-8")
+            return Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            argv = ["rotate_released.py", "--spotify", url, "--work-root", str(root / "work"), "--output", str(output)]
+            with patch("rotate_released.spotify_videos", return_value=("Mine", url, videos, skipped)), \
+                 patch("rotate_released.playlist_videos") as released, \
+                 patch("rotate_released.subprocess.run", side_effect=fake_run) as run, \
+                 patch("sys.argv", argv):
+                self.assertEqual(main(), 0)
+            released.assert_not_called()
+            command = run.call_args_list[0].args[0]
+            self.assertEqual(command[command.index("--artist") + 1], "Hozier")
+            self.assertEqual(command[command.index("--title") + 1], "Too Sweet")
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["playlistName"], manifest["playlistUrl"], manifest["sourceCount"]), ("Mine", url, 1))
+            report = json.loads(next((root / "work").glob("run-report-*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(report["unmatchedTracks"], skipped)
+            self.assertEqual(verify_pack(output), (1, len(b"original") + len(b"instrumental")))
+
 
 if __name__ == "__main__":
     unittest.main()

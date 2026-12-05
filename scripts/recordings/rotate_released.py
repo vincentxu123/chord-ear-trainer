@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh the separate RELEASED exercise pack from YouTube Music.
+"""Refresh the separate Fresh rotation pack from a playlist.
 
+The default source is YouTube Music's RELEASED playlist. With --spotify, the
+tracks of a Spotify playlist (or a .txt file of "Artist - Title" lines) are
+matched to YouTube Music song uploads first; unmatched tracks are skipped.
 Each source video goes through download_youtube.py and the unchanged two-model
 song pipeline. The published pack is replaced only after the entire playlist
 has been attempted and at least one excerpt has passed validation.
@@ -27,7 +30,11 @@ from export_candidates import library_metadata
 ROOT = Path(__file__).resolve().parents[2]
 PLAYLIST_ID = "RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA"
 PLAYLIST_URL = f"https://music.youtube.com/playlist?list={PLAYLIST_ID}"
+PLAYLIST_NAME = "RELEASED"
+RELEASED_MINIMUM_VIDEOS = 50
 OUTPUT = ROOT / "public" / "rotation-clips"
+
+
 def enough_sources_processed(report: dict[str, Any], source_count: int) -> bool:
     completed = sum(song.get("status") == "completed" for song in report["songs"].values())
     return completed >= math.ceil(source_count * 0.8)
@@ -70,7 +77,42 @@ def playlist_videos() -> list[dict[str, str]]:
     return videos
 
 
-def publish(staging: Path, output: Path, source_count: int, refreshed_at: str, verify_audio: bool = True) -> int:
+def spotify_videos(source: str, client_id: str | None) -> tuple[str, str, list[dict[str, str]], list[dict[str, Any]]]:
+    """Match a Spotify playlist to YouTube Music; return name, URL, videos and skipped tracks."""
+    from match_youtube import match_tracks
+    from spotify_playlist import load_playlist
+
+    playlist = load_playlist(source, client_id)
+    print(f"{playlist.name} contains {len(playlist.tracks)} tracks; matching on YouTube Music...", flush=True)
+    matches = match_tracks(playlist.tracks)
+    videos: list[dict[str, str]] = []
+    skipped: list[dict[str, Any]] = []
+    for match in matches:
+        if match.accepted and match.candidate:
+            videos.append({
+                "id": match.candidate.video_id,
+                "title": f"{match.track.artist} - {match.track.title}",
+                "url": match.candidate.url,
+                "artist": match.track.artists[0],
+                "trackTitle": match.track.title,
+            })
+        else:
+            skipped.append(match.to_json())
+    print(f"Matched {len(videos)} of {len(matches)} tracks", flush=True)
+    if not videos:
+        raise RuntimeError("No playlist tracks matched a YouTube Music song")
+    return playlist.name, playlist.url, videos, skipped
+
+
+def publish(
+    staging: Path,
+    output: Path,
+    source_count: int,
+    refreshed_at: str,
+    verify_audio: bool = True,
+    playlist_url: str = PLAYLIST_URL,
+    playlist_name: str = PLAYLIST_NAME,
+) -> int:
     source_manifest = staging / "manifest.json"
     if not source_manifest.is_file():
         return 0
@@ -108,7 +150,8 @@ def publish(staging: Path, output: Path, source_count: int, refreshed_at: str, v
         **metadata,
         "refreshedAt": refreshed_at,
         "sourceCount": source_count,
-        "playlistUrl": PLAYLIST_URL,
+        "playlistUrl": playlist_url,
+        "playlistName": playlist_name,
         "clips": published,
     }
     temporary = output / "manifest.json.tmp"
@@ -129,16 +172,27 @@ def main() -> int:
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu")
     parser.add_argument("--list-only", action="store_true", help="List candidates without downloading audio")
     parser.add_argument("--max-songs", type=int, help="Limit a local trial to the first N songs")
+    parser.add_argument(
+        "--spotify",
+        metavar="PLAYLIST",
+        help="Use a Spotify playlist link/URI/ID, or a .txt file of 'Artist - Title' lines, instead of RELEASED",
+    )
+    parser.add_argument("--client-id", help="Spotify client ID (default: SPOTIFY_CLIENT_ID)")
     parser.add_argument("--work-root", type=Path, default=DEFAULT_WORK_ROOT / "rotation")
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
 
     today = datetime.now().astimezone().date()
     work_root = args.work_root.expanduser().resolve()
-    videos = playlist_videos()
-    print(f"RELEASED contains {len(videos)} distinct videos", flush=True)
-    if not args.list_only and args.max_songs is None and len(videos) < 50:
-        raise RuntimeError("Playlist returned fewer than 50 videos; keeping the current rotation")
+    skipped: list[dict[str, Any]] = []
+    if args.spotify:
+        playlist_name, playlist_url, videos, skipped = spotify_videos(args.spotify, args.client_id)
+    else:
+        playlist_name, playlist_url = PLAYLIST_NAME, PLAYLIST_URL
+        videos = playlist_videos()
+        print(f"RELEASED contains {len(videos)} distinct videos", flush=True)
+        if not args.list_only and args.max_songs is None and len(videos) < RELEASED_MINIMUM_VIDEOS:
+            raise RuntimeError(f"Playlist returned fewer than {RELEASED_MINIMUM_VIDEOS} videos; keeping the current rotation")
     if args.max_songs is not None:
         if args.max_songs < 1:
             raise SystemExit("--max-songs must be positive")
@@ -146,6 +200,9 @@ def main() -> int:
     if args.list_only:
         for index, video in enumerate(videos, 1):
             print(f"{index:02d}. {video['title']} — {video['url']}")
+        for item in skipped:
+            track = item["track"]
+            print(f"SKIP {', '.join(track['artists'])} - {track['title']}: {item['reason']}")
         return 0
 
     source_ids = [video["id"] for video in videos]
@@ -154,10 +211,12 @@ def main() -> int:
     staging.mkdir(parents=True, exist_ok=True)
     log_path = work_root / f"run-report-{today.isoformat()}-{batch_key}.json"
     report = {
-        "playlistUrl": PLAYLIST_URL,
+        "playlistUrl": playlist_url,
+        "playlistName": playlist_name,
         "startedAt": datetime.now(timezone.utc).isoformat(),
         "sourceCount": len(videos),
         "sourceVideos": videos,
+        "unmatchedTracks": skipped,
         "songs": {},
     }
     if log_path.is_file():
@@ -179,6 +238,8 @@ def main() -> int:
             "--url", video["url"], "--device", args.device,
             "--work-root", str(work_root), "--output", str(staging),
         ]
+        if video.get("artist") and video.get("trackTitle"):
+            command += ["--artist", video["artist"], "--title", video["trackTitle"]]
         result = subprocess.run(command, check=False)
         report["songs"][video["id"]] = {
             "title": video["title"], "url": video["url"],
@@ -201,7 +262,14 @@ def main() -> int:
         print("Fewer than 80% of playlist videos processed successfully; keeping the current rotation.")
         return 1
 
-    count = publish(staging, args.output.expanduser().resolve(), len(videos), datetime.now(timezone.utc).isoformat())
+    count = publish(
+        staging,
+        args.output.expanduser().resolve(),
+        len(videos),
+        datetime.now(timezone.utc).isoformat(),
+        playlist_url=playlist_url,
+        playlist_name=playlist_name,
+    )
     report["publishedExcerpts"] = count
     report["finishedAt"] = datetime.now(timezone.utc).isoformat()
     log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
