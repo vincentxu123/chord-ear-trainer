@@ -268,7 +268,10 @@ its manifest and audio replace the previous rotation. The Songbook is never
 cleared by this command. Failed videos and audit reports remain in gitignored
 `.recordings/rotation/` for inspection.
 Videos that fail in a batch are recorded and skipped; a resumed batch does not
-attempt them again.
+attempt them again. If YouTube blocks downloads, the batch stays open: run the
+same command later, on any day, to resume from the blocked song. A random
+20–60 second pause between downloads (`--pause-min`, `--pause-max`; `--pause-max 0`
+disables it) makes a long batch less likely to be blocked.
 
 ```powershell
 npm run songs:rotate -- --list-only

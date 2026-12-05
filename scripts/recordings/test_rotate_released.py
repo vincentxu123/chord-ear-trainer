@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from download_youtube import YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
-from rotate_released import enough_sources_processed, main, publish, should_process_song
+from rotate_released import enough_sources_processed, find_resumable_report, main, publish, should_process_song
 from verify_rotation_pack import verify_pack
 
 
@@ -62,27 +62,61 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(publish(staging, output, 75, "2026-10-04T09:00:00+00:00"), 0)
             self.assertTrue((output / "old.mp3").exists())
 
-    def test_youtube_access_block_stops_batch_without_retrying(self):
+    def test_youtube_access_block_stops_batch_and_a_later_run_resumes_at_that_song(self):
         videos = [
             {"id": "first", "title": "First", "url": "https://www.youtube.com/watch?v=first"},
             {"id": "second", "title": "Second", "url": "https://www.youtube.com/watch?v=second"},
+            {"id": "third", "title": "Third", "url": "https://www.youtube.com/watch?v=third"},
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            work = root / "work"
             output = root / "output"
             output.mkdir()
             (output / "manifest.json").write_text('{"clips": []}', encoding="utf-8")
-            argv = ["rotate_released.py", "--max-songs", "2", "--work-root", str(root / "work"), "--output", str(output)]
+            argv = ["rotate_released.py", "--max-songs", "3", "--work-root", str(work), "--output", str(output)]
+            blocked = Mock(returncode=YOUTUBE_ACCESS_BLOCKED_EXIT_CODE)
             with patch("rotate_released.playlist_videos", return_value=videos), \
-                 patch("rotate_released.subprocess.run", return_value=Mock(returncode=YOUTUBE_ACCESS_BLOCKED_EXIT_CODE)) as run, \
+                 patch("rotate_released.subprocess.run", side_effect=[Mock(returncode=0), blocked]) as run, \
+                 patch("rotate_released.time.sleep") as sleep, \
                  patch("sys.argv", argv):
                 self.assertEqual(main(), 1)
-                self.assertEqual(main(), 1)
-            self.assertEqual(run.call_count, 1)
-            report = json.loads(next((root / "work").glob("run-report-*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(sleep.call_count, 1)
+            self.assertTrue(20 <= sleep.call_args.args[0] <= 60)
+            report_path = next(work.glob("run-report-*.json"))
+            report = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertEqual(list(report["songs"]), ["first"])
-            self.assertEqual(report["publishedExcerpts"], 0)
+            self.assertNotIn("finishedAt", report)
+            self.assertIn("blockedAt", report)
+
+            # A later day finds the open batch instead of starting over.
+            key = report_path.stem.rsplit("-", 1)[1]
+            report_path.rename(work / f"run-report-2026-01-01-{key}.json")
+            next(work.glob("staging-*")).rename(work / f"staging-2026-01-01-{key}")
+            with patch("rotate_released.playlist_videos", return_value=videos), \
+                 patch("rotate_released.subprocess.run", return_value=Mock(returncode=0)) as run, \
+                 patch("rotate_released.time.sleep"), \
+                 patch("sys.argv", argv):
+                self.assertEqual(main(), 1)  # no staged excerpts in this test
+            self.assertEqual([call.args[0][call.args[0].index("--url") + 1] for call in run.call_args_list], [
+                "https://www.youtube.com/watch?v=second", "https://www.youtube.com/watch?v=third",
+            ])
+            self.assertEqual(len(list(work.glob("run-report-*.json"))), 1)
             self.assertEqual((output / "manifest.json").read_text(encoding="utf-8"), '{"clips": []}')
+
+    def test_reopens_batches_closed_by_an_earlier_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "run-report-2026-12-04-abc.json").write_text(json.dumps({
+                "sourceIds": ["one", "two"], "finishedAt": "x", "publishedExcerpts": 0, "blockedReason": "blocked",
+                "songs": {"one": {"status": "completed", "exitCode": 0}, "two": {"status": "failed", "exitCode": YOUTUBE_ACCESS_BLOCKED_EXIT_CODE}},
+            }), encoding="utf-8")
+            batch_date, report = find_resumable_report(work, "abc", ["one", "two"])
+            self.assertEqual(batch_date, "2026-12-04")
+            self.assertEqual(list(report["songs"]), ["one"])
+            self.assertNotIn("finishedAt", report)
+            self.assertIsNone(find_resumable_report(work, "abc", ["other"]))
 
     def test_spotify_source_passes_track_metadata_and_names_the_playlist(self):
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"

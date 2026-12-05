@@ -252,8 +252,13 @@ and at least one eligible excerpt. Completed or failed videos in a resumed
 batch are not retried. A failed batch leaves the published rotation in place.
 There is no hosted refresh schedule; run this command locally when refreshing
 the collection. A full batch also requires at least 50 playlist videos.
-Resumption uses the same local date and ordered source list; a finished batch
-is not rerun on the same day. YouTube access denial stops the batch early.
+Resumption requires the same ordered source list; a finished batch is not
+rerun on the same day. YouTube access denial stops the batch early but leaves
+it open, without recording the blocked song, so the next run of the same
+sources resumes from that song on any later day. Batches closed by a block
+before this rule existed are reopened the same way. Downloads are spaced by a
+random 20–60 second pause (`--pause-min`, `--pause-max`; `--pause-max 0`
+disables it).
 
 `--max-songs N` limits processing to the first N sources and bypasses the
 50-video check. It can still publish a replacement rotation; use

@@ -15,9 +15,11 @@ import argparse
 import hashlib
 import json
 import math
+import random
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,29 @@ def enough_sources_processed(report: dict[str, Any], source_count: int) -> bool:
 
 def should_process_song(report: dict[str, Any], video_id: str) -> bool:
     return video_id not in report["songs"]
+
+
+def find_resumable_report(work_root: Path, batch_key: str, source_ids: list[str]) -> tuple[str, dict[str, Any]] | None:
+    """Return (batch date, report) for the newest unfinished batch of these sources, from any day.
+
+    Batches stopped by a YouTube block before this rule existed were marked
+    finished with the blocked song recorded as failed; reopen those too.
+    """
+    for path in sorted(work_root.glob(f"run-report-*-{batch_key}.json"), reverse=True):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("sourceIds") != source_ids:
+            continue
+        if report.get("blockedReason") and report.get("finishedAt") and not report.get("publishedExcerpts"):
+            report.pop("finishedAt")
+            report.pop("publishedExcerpts", None)
+            report["songs"] = {
+                video_id: song for video_id, song in report["songs"].items()
+                if song.get("exitCode") != YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
+            }
+        if not report.get("finishedAt"):
+            batch_date = path.stem[len("run-report-"):-len(batch_key) - 1]
+            return batch_date, report
+    return None
 
 
 def playlist_videos() -> list[dict[str, str]]:
@@ -180,9 +205,13 @@ def main() -> int:
         help="Use a Spotify playlist link/URI/ID, or a .txt file of 'Artist - Title' lines, instead of RELEASED",
     )
     parser.add_argument("--client-id", help="Spotify client ID (default: SPOTIFY_CLIENT_ID)")
+    parser.add_argument("--pause-min", type=float, default=20.0, help="Minimum seconds to wait between downloads")
+    parser.add_argument("--pause-max", type=float, default=60.0, help="Maximum seconds to wait between downloads; 0 disables")
     parser.add_argument("--work-root", type=Path, default=DEFAULT_WORK_ROOT / "rotation")
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
+    if args.pause_max > 0 and not 0 <= args.pause_min <= args.pause_max:
+        raise SystemExit("--pause-min must be between 0 and --pause-max")
 
     today = datetime.now().astimezone().date()
     work_root = args.work_root.expanduser().resolve()
@@ -209,9 +238,11 @@ def main() -> int:
 
     source_ids = [video["id"] for video in videos]
     batch_key = hashlib.sha256("\n".join(source_ids).encode("utf-8")).hexdigest()[:10]
-    staging = work_root / f"staging-{today.isoformat()}-{batch_key}"
+    resumable = find_resumable_report(work_root, batch_key, source_ids)
+    batch_date = resumable[0] if resumable else today.isoformat()
+    staging = work_root / f"staging-{batch_date}-{batch_key}"
     staging.mkdir(parents=True, exist_ok=True)
-    log_path = work_root / f"run-report-{today.isoformat()}-{batch_key}.json"
+    log_path = work_root / f"run-report-{batch_date}-{batch_key}.json"
     report = {
         "playlistUrl": playlist_url,
         "playlistName": playlist_name,
@@ -221,19 +252,26 @@ def main() -> int:
         "unmatchedTracks": skipped,
         "songs": {},
     }
-    if log_path.is_file():
+    if resumable:
+        report = resumable[1]
+        print(f"Resuming the batch started {batch_date}", flush=True)
+    elif log_path.is_file():
         previous = json.loads(log_path.read_text(encoding="utf-8"))
-        if previous.get("sourceIds") == source_ids:
-            if previous.get("finishedAt"):
-                print("This playlist batch already finished today; leaving its result in place.")
-                return 0 if previous.get("publishedExcerpts", 0) > 0 else 1
-            report = previous
+        if previous.get("sourceIds") == source_ids and previous.get("finishedAt"):
+            print("This playlist batch already finished today; leaving its result in place.")
+            return 0 if previous.get("publishedExcerpts", 0) > 0 else 1
     report["sourceIds"] = source_ids
 
+    downloads_started = 0
     for index, video in enumerate(videos, 1):
         if not should_process_song(report, video["id"]):
             print(f"[{index}/{len(videos)}] Already attempted: {video['title']}", flush=True)
             continue
+        if downloads_started and args.pause_max > 0:
+            pause = random.uniform(args.pause_min, args.pause_max)
+            print(f"Waiting {pause:.0f}s before the next download...", flush=True)
+            time.sleep(pause)
+        downloads_started += 1
         print(f"[{index}/{len(videos)}] Processing: {video['title']}", flush=True)
         command = [
             sys.executable, str(Path(__file__).with_name("download_youtube.py")),
@@ -243,19 +281,24 @@ def main() -> int:
         if video.get("artist") and video.get("trackTitle"):
             command += ["--artist", video["artist"], "--title", video["trackTitle"]]
         result = subprocess.run(command, check=False)
+        if result.returncode == YOUTUBE_ACCESS_BLOCKED_EXIT_CODE:
+            # Leave the batch open and the blocked song unrecorded so a later
+            # run, on any day, resumes from this song.
+            report["blockedReason"] = "YouTube denied audio access from this machine"
+            report["blockedAt"] = datetime.now(timezone.utc).isoformat()
+            log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            print(
+                "YouTube denied audio access. Stopping before attempting more songs; existing rotation remains in place. "
+                "Run the same command later to resume from this song.",
+                flush=True,
+            )
+            return 1
         report["songs"][video["id"]] = {
             "title": video["title"], "url": video["url"],
             "status": "completed" if result.returncode == 0 else "failed",
             "exitCode": result.returncode,
         }
         log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        if result.returncode == YOUTUBE_ACCESS_BLOCKED_EXIT_CODE:
-            report["blockedReason"] = "YouTube denied audio access from this runner"
-            report["finishedAt"] = datetime.now(timezone.utc).isoformat()
-            report["publishedExcerpts"] = 0
-            log_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            print("YouTube denied audio access. Stopping before attempting more songs; existing rotation remains in place.", flush=True)
-            return 1
 
     if not enough_sources_processed(report, len(videos)):
         report["finishedAt"] = datetime.now(timezone.utc).isoformat()
