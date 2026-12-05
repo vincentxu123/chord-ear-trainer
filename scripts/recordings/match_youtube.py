@@ -28,10 +28,14 @@ DURATION_TOLERANCE_SEC = 4.0
 UNKNOWN_DURATION_TITLE_THRESHOLD = 0.92
 VERSION_WORDS = (
     "live", "remix", "mix", "acoustic", "instrumental", "karaoke", "cover", "sped up",
-    "slowed", "reverb", "nightcore", "8d", "demo", "edit", "version", "remaster", "mashup",
+    "slowed", "reverb", "nightcore", "8d", "demo", "edit", "version", "ver", "remaster", "mashup",
 )
-FEATURE = re.compile(r"\s*[\(\[]?\s*(?:feat\.?|ft\.?|featuring|with)\s+[^\)\]]*[\)\]]?", re.IGNORECASE)
-BRACKETS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+# Spotify often romanizes artists (Jay Chou) that YouTube Music writes natively
+# (周杰倫). Across scripts the artist cannot be compared, so the title and a
+# tight duration must carry the match.
+CROSS_SCRIPT_DURATION_TOLERANCE_SEC = 3.0
+FEATURE = re.compile(r"\s*[\(\[（]?\s*(?:feat\.?|ft\.?|featuring|with)\s+[^\)\]）]*[\)\]）]?", re.IGNORECASE)
+BRACKETS = re.compile(r"\s*[\(\[（【][^\)\]）】]*[\)\]）】]")
 DASH_SUFFIX = re.compile(r"\s+[-–—]\s+.*$")
 NON_WORD = re.compile(r"[^\w\s]")
 SPACE = re.compile(r"\s+")
@@ -103,6 +107,35 @@ def similarity(left: str, right: str) -> float:
     return SequenceMatcher(None, left, right).ratio()
 
 
+def is_latin(char: str) -> bool:
+    return ord(char) < 0x250
+
+
+def uses_non_latin(value: str) -> bool:
+    return any(char.isalpha() and not is_latin(char) for char in value)
+
+
+def script_parts(value: str) -> list[str]:
+    """The whole folded title plus its Latin-only and non-Latin-only parts.
+
+    Bilingual titles such as "Good bye 안녕" then match an upload titled "Good bye".
+    """
+    latin = SPACE.sub(" ", "".join(char if is_latin(char) else " " for char in value)).strip()
+    other = SPACE.sub(" ", "".join(" " if is_latin(char) and char != " " else char for char in value)).strip()
+    return [part for part in dict.fromkeys((value, latin, other)) if part]
+
+
+def title_score(track_title: str, candidate_title: str) -> float:
+    left, right = core_title(track_title), core_title(candidate_title)
+    return max(similarity(a, b) for a in script_parts(left) or [""] for b in script_parts(right) or [""])
+
+
+def scripts_differ(track_artists: Iterable[str], candidate_artists: Iterable[str]) -> bool:
+    track = " ".join(track_artists)
+    candidate = " ".join(candidate_artists)
+    return bool(track and candidate) and uses_non_latin(track) != uses_non_latin(candidate)
+
+
 def artist_score(track_artists: Iterable[str], candidate_artists: Iterable[str]) -> float:
     """Best similarity between any track artist and any candidate artist."""
     candidates = [fold(artist) for artist in candidate_artists]
@@ -117,7 +150,7 @@ def artist_score(track_artists: Iterable[str], candidate_artists: Iterable[str])
 
 
 def evaluate(track: Track, candidate: Candidate) -> tuple[float, bool, str]:
-    title = similarity(core_title(track.title), core_title(candidate.title))
+    title = title_score(track.title, candidate.title)
     artist = artist_score(track.artists, candidate.artists)
     unexpected = version_words(candidate.title) - version_words(track.title)
     duration_gap = (
@@ -131,6 +164,13 @@ def evaluate(track: Track, candidate: Candidate) -> tuple[float, bool, str]:
     if unexpected:
         return score, False, f"different version ({', '.join(sorted(unexpected))})"
     if artist < ARTIST_THRESHOLD:
+        if (
+            scripts_differ(track.artists, candidate.artists)
+            and title >= UNKNOWN_DURATION_TITLE_THRESHOLD
+            and duration_gap is not None
+            and duration_gap <= CROSS_SCRIPT_DURATION_TOLERANCE_SEC
+        ):
+            return score, True, f"title and duration match (±{duration_gap:.0f}s); artist written in another script"
         return score, False, f"artist mismatch ({artist:.2f})"
     if duration_gap is None:
         if title < UNKNOWN_DURATION_TITLE_THRESHOLD:

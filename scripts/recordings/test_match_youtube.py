@@ -37,6 +37,23 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(evaluate(track, Candidate("v", "Motion Sickness", ["DJ Glen"], 230))[1])
         self.assertIn("duration", evaluate(track, Candidate("v", "Motion Sickness", ["Phoebe Bridgers"], 260))[2])
 
+    def test_romanized_artist_needs_exact_title_and_tight_duration(self):
+        track = Track("青花瓷", ["Jay Chou"], 237.3)
+        self.assertTrue(evaluate(track, Candidate("v", "青花瓷", ["周杰倫"], 240))[1])
+        self.assertFalse(evaluate(track, Candidate("v", "青花瓷", ["周杰倫"], 245))[1])
+        self.assertFalse(evaluate(track, Candidate("v", "菊花台", ["周杰倫"], 237))[1])
+        self.assertFalse(evaluate(Track("Yellow", ["Coldplay"], 267), Candidate("v", "Yellow", ["Someone Else"], 267))[1])
+
+    def test_bilingual_titles_match_either_language(self):
+        track = Track("Good bye 안녕", ["HYOLYN"], 220.9)
+        self.assertTrue(evaluate(track, Candidate("v", "Good bye", ["HYOLYN"], 220))[1])
+        self.assertTrue(evaluate(Track("小幸運", ["Hebe Tien"], 265.5), Candidate("v", "小幸運(我的少女時代電影主題曲)", ["田馥甄"], 266))[1])
+
+    def test_rejects_language_versions_not_requested(self):
+        accepted, reason = evaluate(Track("Some", ["BOL4"], 240), Candidate("v", "Some (JP ver.)", ["BOL4"], 241))[1:]
+        self.assertFalse(accepted)
+        self.assertIn("ver", reason)
+
     def test_unknown_duration_needs_a_near_exact_title(self):
         track = Track("Too Sweet", ["Hozier"])
         self.assertTrue(evaluate(track, Candidate("v", "Too Sweet", ["Hozier"], 251))[1])
