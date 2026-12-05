@@ -112,11 +112,23 @@ class RotationTests(unittest.TestCase):
                 "sourceIds": ["one", "two"], "finishedAt": "x", "publishedExcerpts": 0, "blockedReason": "blocked",
                 "songs": {"one": {"status": "completed", "exitCode": 0}, "two": {"status": "failed", "exitCode": YOUTUBE_ACCESS_BLOCKED_EXIT_CODE}},
             }), encoding="utf-8")
-            batch_date, report = find_resumable_report(work, "abc", ["one", "two"])
-            self.assertEqual(batch_date, "2026-12-04")
+            batch_name, report = find_resumable_report(work, "abc", ["one", "two"])
+            self.assertEqual(batch_name, "2026-12-04-abc")
             self.assertEqual(list(report["songs"]), ["one"])
             self.assertNotIn("finishedAt", report)
             self.assertIsNone(find_resumable_report(work, "abc", ["other"]))
+
+    def test_resumes_an_open_batch_of_the_same_playlist_after_small_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "run-report-2026-12-04-old.json").write_text(json.dumps({
+                "playlistUrl": "list", "sourceIds": ["a", "b", "c", "d"],
+                "songs": {"a": {"status": "completed"}, "d": {"status": "completed"}},
+            }), encoding="utf-8")
+            batch_name, report = find_resumable_report(work, "new", ["a", "b", "c", "e"], "list")
+            self.assertEqual(batch_name, "2026-12-04-old")
+            self.assertIsNone(find_resumable_report(work, "new", ["a", "b", "c", "e"], "other-list"))
+            self.assertIsNone(find_resumable_report(work, "new", ["a", "x", "y", "z", "w"], "list"))
 
     def test_spotify_source_passes_track_metadata_and_names_the_playlist(self):
         url = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"

@@ -48,16 +48,24 @@ def should_process_song(report: dict[str, Any], video_id: str) -> bool:
     return video_id not in report["songs"]
 
 
-def find_resumable_report(work_root: Path, batch_key: str, source_ids: list[str]) -> tuple[str, dict[str, Any]] | None:
-    """Return (batch date, report) for the newest unfinished batch of these sources, from any day.
+def find_resumable_report(
+    work_root: Path,
+    batch_key: str,
+    source_ids: list[str],
+    playlist_url: str | None = None,
+) -> tuple[str, dict[str, Any]] | None:
+    """Return (batch name, report) for the unfinished batch to resume, from any day.
 
-    Batches stopped by a YouTube block before this rule existed were marked
-    finished with the blocked song recorded as failed; reopen those too.
+    An open batch of exactly these sources wins. Otherwise an open batch of the
+    same playlist is reused when at least half of today's sources were already
+    in it, so a playlist edit or a slightly different YouTube match does not
+    restart the work. Batches stopped by a YouTube block before blocked runs
+    stayed open were marked finished with the blocked song recorded as failed;
+    they are reopened too.
     """
-    for path in sorted(work_root.glob(f"run-report-*-{batch_key}.json"), reverse=True):
+    similar: tuple[str, dict[str, Any]] | None = None
+    for path in sorted(work_root.glob("run-report-*.json"), reverse=True):
         report = json.loads(path.read_text(encoding="utf-8"))
-        if report.get("sourceIds") != source_ids:
-            continue
         if report.get("blockedReason") and report.get("finishedAt") and not report.get("publishedExcerpts"):
             report.pop("finishedAt")
             report.pop("publishedExcerpts", None)
@@ -65,10 +73,15 @@ def find_resumable_report(work_root: Path, batch_key: str, source_ids: list[str]
                 video_id: song for video_id, song in report["songs"].items()
                 if song.get("exitCode") != YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
             }
-        if not report.get("finishedAt"):
-            batch_date = path.stem[len("run-report-"):-len(batch_key) - 1]
-            return batch_date, report
-    return None
+        if report.get("finishedAt"):
+            continue
+        batch_name = path.stem[len("run-report-"):]
+        if report.get("sourceIds") == source_ids and batch_name.endswith(batch_key):
+            return batch_name, report
+        overlap = len(set(report.get("sourceIds") or []) & set(source_ids))
+        if similar is None and playlist_url and report.get("playlistUrl") == playlist_url and overlap * 2 >= len(source_ids):
+            similar = batch_name, report
+    return similar
 
 
 def playlist_videos() -> list[dict[str, str]]:
@@ -238,11 +251,11 @@ def main() -> int:
 
     source_ids = [video["id"] for video in videos]
     batch_key = hashlib.sha256("\n".join(source_ids).encode("utf-8")).hexdigest()[:10]
-    resumable = find_resumable_report(work_root, batch_key, source_ids)
-    batch_date = resumable[0] if resumable else today.isoformat()
-    staging = work_root / f"staging-{batch_date}-{batch_key}"
+    resumable = find_resumable_report(work_root, batch_key, source_ids, playlist_url)
+    batch_name = resumable[0] if resumable else f"{today.isoformat()}-{batch_key}"
+    staging = work_root / f"staging-{batch_name}"
     staging.mkdir(parents=True, exist_ok=True)
-    log_path = work_root / f"run-report-{batch_date}-{batch_key}.json"
+    log_path = work_root / f"run-report-{batch_name}.json"
     report = {
         "playlistUrl": playlist_url,
         "playlistName": playlist_name,
@@ -253,8 +266,12 @@ def main() -> int:
         "songs": {},
     }
     if resumable:
-        report = resumable[1]
-        print(f"Resuming the batch started {batch_date}", flush=True)
+        previous_ids = resumable[1].get("sourceIds") or []
+        report = {**resumable[1], **{key: value for key, value in report.items() if key not in ("songs", "startedAt")}}
+        report["songs"] = {video_id: song for video_id, song in resumable[1]["songs"].items() if video_id in source_ids}
+        changed = len(set(previous_ids) ^ set(source_ids))
+        note = f"; {changed} sources changed since then" if changed else ""
+        print(f"Resuming batch {batch_name} with {len(report['songs'])} songs already attempted{note}", flush=True)
     elif log_path.is_file():
         previous = json.loads(log_path.read_text(encoding="utf-8"))
         if previous.get("sourceIds") == source_ids and previous.get("finishedAt"):
