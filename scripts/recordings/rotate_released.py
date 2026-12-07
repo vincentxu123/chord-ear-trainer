@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import random
 import shutil
 import subprocess
@@ -373,7 +374,9 @@ def main() -> int:
         ]
         if video.get("artist") and video.get("trackTitle"):
             command += ["--artist", video["artist"], "--title", video["trackTitle"]]
-        result = subprocess.run(command, check=False)
+        # UTF-8 output keeps non-Latin song titles from crashing the child
+        # scripts on Windows consoles.
+        result = subprocess.run(command, check=False, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         if result.returncode == YOUTUBE_ACCESS_BLOCKED_EXIT_CODE:
             # Leave the batch open and the blocked song unrecorded so a later
             # run, on any day, resumes from this song.

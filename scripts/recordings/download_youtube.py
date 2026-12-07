@@ -175,6 +175,9 @@ def build_process_command(args: argparse.Namespace, downloaded: Path, artist: st
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        # Windows consoles default to cp1252, which cannot print CJK titles.
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", type=validate_youtube_url, required=True)
     parser.add_argument("--artist", help="Override artist metadata derived by yt-dlp")
