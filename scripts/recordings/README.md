@@ -260,6 +260,9 @@ before this rule existed are reopened the same way. Downloads are spaced by a
 random 20–60 second pause (`--pause-min`, `--pause-max`; `--pause-max 0`
 disables it). A run stops after 10 downloads (`--max-downloads`; `0` disables
 it), records `pausedAt`, and leaves the batch open for the next run.
+`--retry-failed` reopens the playlist's latest batch, even after it published,
+attempts only its failed songs again and republishes with the completed songs
+still in its staging folder.
 
 `--max-songs N` limits processing to the first N sources and bypasses the
 50-video check. It can still publish a replacement rotation; use

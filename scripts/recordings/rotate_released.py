@@ -57,6 +57,7 @@ def find_resumable_report(
     batch_key: str,
     source_ids: list[str],
     playlist_url: str | None = None,
+    retry_failed: bool = False,
 ) -> tuple[str, dict[str, Any]] | None:
     """Return (batch name, report) for the unfinished batch to resume, from any day.
 
@@ -65,7 +66,9 @@ def find_resumable_report(
     in it, so a playlist edit or a slightly different YouTube match does not
     restart the work. Batches stopped by a YouTube block before blocked runs
     stayed open were marked finished with the blocked song recorded as failed;
-    they are reopened too.
+    they are reopened too. With retry_failed, the latest batch of this playlist
+    is reopened even if it finished, with its failed songs forgotten so they
+    are attempted again; completed songs stay in its staging folder.
     """
     similar: tuple[str, dict[str, Any]] | None = None
     for path in sorted(work_root.glob("run-report-*.json"), reverse=True):
@@ -77,9 +80,16 @@ def find_resumable_report(
                 video_id: song for video_id, song in report["songs"].items()
                 if song.get("exitCode") != YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
             }
+        batch_name = path.stem[len("run-report-"):]
+        if retry_failed and (report.get("playlistUrl") == playlist_url if playlist_url else report.get("sourceIds") == source_ids):
+            report.pop("finishedAt", None)
+            report.pop("publishedExcerpts", None)
+            report["songs"] = {
+                video_id: song for video_id, song in report["songs"].items() if song.get("status") != "failed"
+            }
+            return batch_name, report
         if report.get("finishedAt"):
             continue
-        batch_name = path.stem[len("run-report-"):]
         if report.get("sourceIds") == source_ids and batch_name.endswith(batch_key):
             return batch_name, report
         overlap = len(set(report.get("sourceIds") or []) & set(source_ids))
@@ -275,6 +285,11 @@ def main() -> int:
         help="Use a Spotify playlist link/URI/ID, or a .txt file of 'Artist - Title' lines, instead of RELEASED",
     )
     parser.add_argument("--client-id", help="Spotify client ID (default: SPOTIFY_CLIENT_ID)")
+    parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Reopen this playlist's latest batch, even if published, and attempt its failed songs again",
+    )
     parser.add_argument("--rematch", action="store_true", help="Search YouTube Music again for every Spotify track")
     parser.add_argument("--pause-min", type=float, default=20.0, help="Minimum seconds to wait between downloads")
     parser.add_argument("--pause-max", type=float, default=60.0, help="Maximum seconds to wait between downloads; 0 disables")
@@ -317,7 +332,7 @@ def main() -> int:
 
     source_ids = [video["id"] for video in videos]
     batch_key = hashlib.sha256("\n".join(source_ids).encode("utf-8")).hexdigest()[:10]
-    resumable = find_resumable_report(work_root, batch_key, source_ids, playlist_url)
+    resumable = find_resumable_report(work_root, batch_key, source_ids, playlist_url, args.retry_failed)
     batch_name = resumable[0] if resumable else f"{today.isoformat()}-{batch_key}"
     staging = work_root / f"staging-{batch_name}"
     staging.mkdir(parents=True, exist_ok=True)
