@@ -1,9 +1,22 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const SONG_CACHE_NAME = 'song-clips-offline-v1';
+
+// The offline song cache must hold every Songbook and rotation MP3, plus the
+// previous rotation's files until they age out after a refresh. Sizing it from
+// the published libraries keeps the cap correct as either one grows.
+const OFFLINE_AUDIO_FILES = ['song-clips', 'rotation-clips']
+  .map((folder) => {
+    const path = fileURLToPath(new URL(`./public/${folder}`, import.meta.url));
+    return existsSync(path) ? readdirSync(path).filter((file) => file.endsWith('.mp3')).length : 0;
+  })
+  .reduce((total, count) => total + count, 0);
+const SONG_CACHE_MAX_ENTRIES = Math.max(800, OFFLINE_AUDIO_FILES * 2);
 
 export default defineConfig({
   plugins: [
@@ -55,7 +68,7 @@ export default defineConfig({
             options: {
               cacheName: SONG_CACHE_NAME,
               expiration: {
-                maxEntries: 800,
+                maxEntries: SONG_CACHE_MAX_ENTRIES,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: { statuses: [200] },

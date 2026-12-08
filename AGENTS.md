@@ -48,9 +48,9 @@ separate PWA codebase. Any product change must keep **online browser use** and
   changes. `songs:process` / `songs:youtube` rewrite `manifest.json` (including
   `version` and `totalBytes`) and publish original plus instrumental files.
   Online users pick up the new list on the next load; anyone with an offline
-  pack uses **Finish download** / **Download** to refresh it. Raise Workbox
-  `maxEntries` (currently 800 files, typically two per excerpt) only if the
-  combined Songbook and Fresh rotation libraries would exceed that cap.
+  pack uses **Finish download** / **Download** to refresh it. Workbox
+  `maxEntries` is computed in `vite.config.ts` from the published Songbook
+  and rotation MP3 count, so growing either library needs no cap change.
 - After app or audio-pipeline changes, run `npm test` and `npm run build`. The
   build emits the service worker; a TypeScript-only check is not enough to
   confirm PWA packaging.
