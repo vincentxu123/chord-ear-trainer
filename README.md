@@ -255,11 +255,12 @@ source recording. For deeper diagnostics and cache/export commands, see
 pipeline is suitable for private research, but publishing audio requires the
 necessary distribution rights.
 
-### Manual RELEASED rotation
+### Fresh rotation
 
 Real Music has two independent collections: the permanent Songbook in
-`public/song-clips/` and Fresh rotation in `public/rotation-clips/`. The
-rotation reads YouTube Music's [RELEASED playlist](https://music.youtube.com/playlist?list=RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA),
+`public/song-clips/` and Fresh rotation in `public/rotation-clips/`. By
+default the rotation reads YouTube Music's [RELEASED playlist](https://music.youtube.com/playlist?list=RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA);
+`--spotify` uses one of your Spotify playlists instead (below). It
 attempts every listed video with the same two-timing/two-chord-model pipeline,
 and publishes only eligible excerpts. The current rotation remains available
 until a new batch has finished, at least half of its sources have processed, and
@@ -274,6 +275,8 @@ same command later, on any day, to resume from the blocked song. A random
 disables it) makes a long batch less likely to be blocked. Each run stops after
 10 downloads (`--max-downloads`; `0` disables it) and leaves the batch open, so
 a large playlist finishes over several daily runs of the same command.
+`--retry-failed` reattempts only the failed songs of the latest batch, even
+after it published, and publishes again.
 
 ```powershell
 npm run songs:rotate -- --list-only
@@ -285,8 +288,9 @@ reads the current playlist, processes each video once, and replaces only
 `public/rotation-clips/` after the batch passes its source-count and excerpt
 checks. The permanent Songbook in `public/song-clips/` is untouched. If a
 download is blocked or too few sources succeed, the existing rotation remains
-in place. After reviewing the generated changes, run the normal tests/build,
-then commit and push the updated rotation when ready.
+in place. After reviewing the generated changes, check the pack with
+`node scripts/recordings/run_python.mjs verify_rotation_pack.py`, run the normal tests/build, then commit
+and push the updated rotation when ready.
 
 #### Spotify playlists (experimental)
 
@@ -325,7 +329,7 @@ Music header links to whichever playlist produced the current rotation.
 | `npm run clips:qc` | Offline: re-validate the clip library using the Windows `.venv-qc`; see the architecture guide for macOS/Linux |
 | `npm run songs:process` | Offline: analyze one recording, publish agreed windows, then write an audit report. Optional `--chord-audio instrumental` |
 | `npm run songs:youtube` | Offline: download one permitted YouTube recording, then run `songs:process`. Same `--chord-audio` flag |
-| `npm run songs:rotate` | Offline: manually refresh the RELEASED rotation; `--spotify PLAYLIST` uses a Spotify playlist instead; `--list-only` lists sources without downloading audio |
+| `npm run songs:rotate` | Offline: manually refresh the Fresh rotation from RELEASED, or from a Spotify playlist with `--spotify PLAYLIST`; `--list-only` lists sources without downloading audio |
 | `npm run songs:export` | Offline: export strictly agreed recording candidates into `public/song-clips/` |
 | `npm run songs:instrumentals` | Offline: add vocal-free variants to already-published song excerpts |
 | `npm run songs:setup` | Create or update the complete recording-analysis Python environment |

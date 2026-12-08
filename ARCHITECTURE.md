@@ -1,9 +1,9 @@
 # Architecture — audio, generation, and validation
 
-This document explains how practice audio works in Chord Ear Trainer, with the
-focus on the **Real music** clip pipeline: how progressions become labeled
-instrumental clips, and how we validate those labels before they enter the
-library.
+This document explains how practice audio works in Chord Ear Trainer: how
+**Generated** clips are produced from known progressions and validated before
+they enter the library, and how **Real Music** excerpts are analyzed from
+recordings.
 For app usage and project layout, see [README.md](./README.md).
 
 ---
@@ -55,7 +55,9 @@ local Salamander piano samples. Real Music remains an explicit user download:
 the app writes every versioned song URL into `song-clips-offline-v1`, the same
 cache used by the service worker's audio route. Both collection manifests use a
 network-first route in `song-library-metadata-v1` so the last successful
-libraries remain available offline. The shared audio route allows 800 files.
+libraries remain available offline. The shared audio route's file cap is set
+at build time to twice the published Songbook and rotation MP3 count (at
+least 800), leaving room for the previous rotation until it ages out.
 Download saves both loaded collections and all available audio variants;
 Remove deletes the shared audio pack. Generated clips are not precached and
 have no explicit offline pack.
@@ -74,9 +76,10 @@ is restricted to excerpts whose available audio variants are cached.
 
 `src/store/songs.ts` loads Songbook first, then the optional Fresh rotation.
 Each collection has its own version; both share the practice UI and cache.
-`songs:rotate` manually processes the RELEASED playlist into a staged batch.
-It replaces only the rotation after at least half of its sources process successfully
-and at least one excerpt passes. See the recording-tooling README for details.
+`songs:rotate` manually processes the RELEASED playlist, or a Spotify playlist
+matched to YouTube, into a staged batch that may span several runs. It
+replaces only the rotation after every source has been attempted, at least
+half processed successfully, and at least one excerpt passes. See the recording-tooling README for details.
 
 Settings and Real Music attempts persist in localStorage. `src/store/progress.ts`
 tracks attempt counts and the last outcome; a latest correct attempt marks an
@@ -312,7 +315,7 @@ The SPA loads this via `src/store/clips.ts`, maps entries to `Exercise` objects
 | `src/songs/` | Manifest types, exact-cue exercises, difficulty and filters |
 | `src/pages/Practice.tsx` | Round setup, audio controls, and practice layout |
 | `src/pages/PracticeQueue.tsx` | Progress pane and Learn / All filtering |
-| `vite.config.ts` | PWA manifest, shell/piano precache, Real Music runtime caching |
+| `vite.config.ts` | PWA manifest, shell/piano precache, Real Music runtime caching sized from the published libraries |
 | `scripts/generateClips.ts` | Replicate + QC gate |
 | `scripts/qcClips.py` | lv-chordia validation |
 | `scripts/renumberClips.ts` | Sequential `clip-0001…` IDs after curation |
@@ -322,9 +325,8 @@ The SPA loads this via `src/store/clips.ts`, maps entries to `Exercise` objects
 
 ## 9. Possible next steps
 
-The maintained project backlog is in [README.md](./README.md#project-todos);
-its open item is training a more accurate chord-detection model. The ideas below
-are optional directions, not committed roadmap items.
+The maintained project backlog is in [README.md](./README.md#project-todos).
+The ideas below are optional directions, not committed roadmap items.
 
 - Larger clip library; move audio off-repo to object storage when git size hurts
 - Optional Suno (or similar) restyle from our clips for vocals / higher production

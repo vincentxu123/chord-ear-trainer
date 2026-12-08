@@ -237,26 +237,27 @@ automatic estimation or an optional override. The generated
 `publish-report.html` in each song's `.recordings` directory lists every
 included and excluded window, its model predictions, and exclusion reasons.
 
-## Manual RELEASED rotation
+## Manual rotation refresh
 
 ```bash
 npm run songs:rotate -- --list-only
 npm run songs:rotate -- --device cpu
 ```
 
-The rotation command reads the RELEASED playlist, records sources and outcomes
+The rotation command reads the RELEASED playlist (or a Spotify playlist with
+`--spotify`, below), records sources and outcomes
 under `.recordings/rotation/`, and stages eligible original/instrumental
 excerpts before replacing `public/rotation-clips/`. Songbook remains untouched.
-Publication requires at least half of the listed sources to process successfully
-and at least one eligible excerpt. Completed or failed videos in a resumed
+Once every listed source has been attempted, publication requires at least
+half of them to process successfully and at least one eligible excerpt. Completed or failed videos in a resumed
 batch are not retried. A failed batch leaves the published rotation in place.
 There is no hosted refresh schedule; run this command locally when refreshing
 the collection. A full batch also requires at least 50 playlist videos.
-Resumption requires the same ordered source list; a finished batch is not
+An open batch resumes when the playlist lists the same sources, or when the
+same playlist still shares at least half of them; a finished batch is not
 rerun on the same day. YouTube access denial stops the batch early but leaves
 it open, without recording the blocked song, so the next run of the same
-sources resumes from that song on any later day. Batches closed by a block
-before this rule existed are reopened the same way. Downloads are spaced by a
+sources resumes from that song on any later day. Downloads are spaced by a
 random 20–60 second pause (`--pause-min`, `--pause-max`; `--pause-max 0`
 disables it). A run stops after 10 downloads (`--max-downloads`; `0` disables
 it), records `pausedAt`, and leaves the batch open for the next run.
@@ -269,8 +270,9 @@ still in its staging folder.
 `--output .recordings/rotation-trial` to keep trial output out of the published
 collection.
 
-Review the report and resulting assets, then run tests/build and commit/push
-the intended rotation changes. `--list-only` still accesses the playlist, but
+Review the report and resulting assets, check the published pack (manifest,
+files, `version` and `totalBytes`) with `node scripts/recordings/run_python.mjs verify_rotation_pack.py`,
+then run tests/build and commit/push the intended rotation changes. `--list-only` still accesses the playlist, but
 does not download audio or publish excerpts.
 
 ### Spotify playlist source (experimental)
@@ -299,8 +301,8 @@ Spotify's artist and title. The manifest stores `playlistName` and
 `playlistUrl`; the 50-video minimum applies only to RELEASED.
 
 A `.txt` file of `Artist - Title` lines can stand in for a playlist during
-trials (`--spotify mine.txt --output .recordings/rotation-trial`); the
-verifier rejects such a pack for publishing. Run
+trials (`--spotify mine.txt --output .recordings/rotation-trial`);
+`verify_rotation_pack.py` rejects such a pack for publishing. Run
 `python match_youtube.py <source> --report matches.json` from this folder (with
 the virtualenv active) to inspect matches on their own.
 
