@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Chord } from '../theory/types';
 import type { ExcerptProgress } from '../store/progress';
-import {
-  filterSongEntries,
-  summarizeArtists,
-  summarizeProgress,
-} from './selection';
+import { filterSongEntries, summarizeArtists } from './selection';
 import type { SongClipManifestEntry } from './types';
 
 const chord = (rootPc: number, quality: Chord['quality'] = 'maj'): Chord => ({
@@ -76,30 +72,6 @@ describe('song selection', () => {
         (item) => item.id,
       ),
     ).toEqual(['a-1', 'a-2']);
-  });
-
-  it('summarizes progress for the current filter context', () => {
-    const records: Record<string, ExcerptProgress> = {
-      'a-1': {
-        attempts: 1,
-        correctAttempts: 1,
-        incorrectAttempts: 0,
-        lastOutcome: 'correct',
-        lastAttemptAt: 1,
-      },
-      'a-2': {
-        attempts: 1,
-        correctAttempts: 0,
-        incorrectAttempts: 1,
-        lastOutcome: 'incorrect',
-        lastAttemptAt: 1,
-      },
-    };
-    expect(summarizeProgress(entries, records)).toEqual({
-      unseen: 1,
-      needsPractice: 1,
-      mastered: 1,
-    });
   });
 
   it('keeps the rotating queue separate from the songbook', () => {

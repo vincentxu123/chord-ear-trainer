@@ -159,19 +159,6 @@ class RotationTests(unittest.TestCase):
             self.assertNotIn("finishedAt", report)
             self.assertIsNone(find_resumable_report(work, "abc", ["one", "two"], "other", retry_failed=True))
 
-    def test_reopens_batches_closed_by_an_earlier_block(self):
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            (work / "run-report-2026-12-04-abc.json").write_text(json.dumps({
-                "sourceIds": ["one", "two"], "finishedAt": "x", "publishedExcerpts": 0, "blockedReason": "blocked",
-                "songs": {"one": {"status": "completed", "exitCode": 0}, "two": {"status": "failed", "exitCode": YOUTUBE_ACCESS_BLOCKED_EXIT_CODE}},
-            }), encoding="utf-8")
-            batch_name, report = find_resumable_report(work, "abc", ["one", "two"])
-            self.assertEqual(batch_name, "2026-12-04-abc")
-            self.assertEqual(list(report["songs"]), ["one"])
-            self.assertNotIn("finishedAt", report)
-            self.assertIsNone(find_resumable_report(work, "abc", ["other"]))
-
     def test_resumes_an_open_batch_of_the_same_playlist_after_small_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

@@ -3,10 +3,12 @@
 
 The default source is YouTube Music's RELEASED playlist. With --spotify, the
 tracks of a Spotify playlist (or a .txt file of "Artist - Title" lines) are
-matched to YouTube Music song uploads first; unmatched tracks are skipped.
-Each source video goes through download_youtube.py and the unchanged two-model
-song pipeline. The published pack is replaced only after the entire playlist
-has been attempted and at least one excerpt has passed validation.
+matched to YouTube first (an official music video of the same length, else
+the album audio upload); unmatched tracks are skipped. Each source video goes
+through download_youtube.py and the unchanged two-model song pipeline. A batch
+spans as many runs as needed (each run stops after --max-downloads or a YouTube
+block). The published pack is replaced only after every source has been
+attempted, at least half processed, and at least one excerpt passed validation.
 """
 
 from __future__ import annotations
@@ -64,22 +66,13 @@ def find_resumable_report(
     An open batch of exactly these sources wins. Otherwise an open batch of the
     same playlist is reused when at least half of today's sources were already
     in it, so a playlist edit or a slightly different YouTube match does not
-    restart the work. Batches stopped by a YouTube block before blocked runs
-    stayed open were marked finished with the blocked song recorded as failed;
-    they are reopened too. With retry_failed, the latest batch of this playlist
+    restart the work. With retry_failed, the latest batch of this playlist
     is reopened even if it finished, with its failed songs forgotten so they
     are attempted again; completed songs stay in its staging folder.
     """
     similar: tuple[str, dict[str, Any]] | None = None
     for path in sorted(work_root.glob("run-report-*.json"), reverse=True):
         report = json.loads(path.read_text(encoding="utf-8"))
-        if report.get("blockedReason") and report.get("finishedAt") and not report.get("publishedExcerpts"):
-            report.pop("finishedAt")
-            report.pop("publishedExcerpts", None)
-            report["songs"] = {
-                video_id: song for video_id, song in report["songs"].items()
-                if song.get("exitCode") != YOUTUBE_ACCESS_BLOCKED_EXIT_CODE
-            }
         batch_name = path.stem[len("run-report-"):]
         if retry_failed and (report.get("playlistUrl") == playlist_url if playlist_url else report.get("sourceIds") == source_ids):
             report.pop("finishedAt", None)

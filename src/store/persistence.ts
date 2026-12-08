@@ -19,12 +19,3 @@ export function writeStored<T>(key: string, value: T): void {
     // storage is blocked or full.
   }
 }
-
-export function removeStored(key: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // Ignore blocked storage.
-  }
-}

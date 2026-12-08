@@ -17,12 +17,6 @@ export interface ArtistSummary {
   excerptCount: number;
 }
 
-export interface ProgressSummary {
-  unseen: number;
-  needsPractice: number;
-  mastered: number;
-}
-
 export function filterSongEntries(
   entries: SongClipManifestEntry[],
   options: SongSelectionOptions,
@@ -43,20 +37,6 @@ export function filterSongEntries(
     }
     return true;
   });
-}
-
-export function summarizeProgress(
-  entries: SongClipManifestEntry[],
-  records: Record<string, ExcerptProgress>,
-): ProgressSummary {
-  return entries.reduce<ProgressSummary>(
-    (summary, entry) => {
-      const status = getExcerptStatus(entry.id, records);
-      summary[status === 'needs-practice' ? 'needsPractice' : status] += 1;
-      return summary;
-    },
-    { unseen: 0, needsPractice: 0, mastered: 0 },
-  );
 }
 
 export function summarizeArtists(entries: SongClipManifestEntry[]): ArtistSummary[] {
