@@ -281,7 +281,8 @@ npm run songs:rotate -- --spotify <playlist link, URI or ID> --device cpu
 ```
 
 `spotify_playlist.py` reads the playlist through the Spotify Web API
-(Authorization Code with PKCE, `SPOTIFY_CLIENT_ID`, redirect
+(Authorization Code with PKCE, `SPOTIFY_CLIENT_ID` from the environment or the
+gitignored root `.env`, redirect
 `http://127.0.0.1:8888/callback`; token cached in `.recordings/spotify/`).
 Development Mode only returns items for playlists the user owns or
 collaborates on. `match_youtube.py` first searches YouTube Music videos for

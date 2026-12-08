@@ -299,11 +299,12 @@ added tracks (`--rematch` searches everything again). Spotify only shares the tr
 so copy songs from editorial playlists into one of your own first.
 
 One-time setup: create an app at developer.spotify.com (the app owner needs
-Premium), add `http://127.0.0.1:8888/callback` as a redirect URI, and set
-`SPOTIFY_CLIENT_ID`. The first run opens a browser to authorize access.
+Premium), add `http://127.0.0.1:8888/callback` as a redirect URI, and add
+`SPOTIFY_CLIENT_ID=<client id>` to the gitignored `.env` at the repository root
+(an environment variable of the same name also works). The first run opens a
+browser to authorize access.
 
 ```powershell
-$env:SPOTIFY_CLIENT_ID = "<client id>"
 npm run songs:rotate -- --spotify https://open.spotify.com/playlist/<id> --list-only
 npm run songs:rotate -- --spotify https://open.spotify.com/playlist/<id> --device cpu
 ```

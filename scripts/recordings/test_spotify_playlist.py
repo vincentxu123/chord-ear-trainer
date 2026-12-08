@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from spotify_playlist import fetch_playlist, parse_playlist_id, read_tracks_file, track_from_item
+from spotify_playlist import env_file_value, fetch_playlist, parse_playlist_id, read_tracks_file, track_from_item
 
 
 PLAYLIST = "37i9dQZF1DXcBWIGoYBM5M"
@@ -85,6 +85,16 @@ class TracksFileTests(unittest.TestCase):
             path.write_text("Just a title\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Artist - Title"):
                 read_tracks_file(path)
+
+
+class EnvFileTests(unittest.TestCase):
+    def test_reads_a_value_from_the_env_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            self.assertIsNone(env_file_value("SPOTIFY_CLIENT_ID", path))
+            path.write_text('OTHER=x\n# comment\nexport SPOTIFY_CLIENT_ID="abc123"\n', encoding="utf-8")
+            self.assertEqual(env_file_value("SPOTIFY_CLIENT_ID", path), "abc123")
+            self.assertIsNone(env_file_value("MISSING", path))
 
 
 if __name__ == "__main__":

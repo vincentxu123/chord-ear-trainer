@@ -3,7 +3,8 @@
 
 Spotify Development Mode only exposes playlist items to the playlist's owner or
 collaborators. Authorization uses Authorization Code with PKCE, so only a
-public client ID is needed: set SPOTIFY_CLIENT_ID or pass --client-id, and
+public client ID is needed: put SPOTIFY_CLIENT_ID in the gitignored .env at the
+repository root (or set the variable, or pass --client-id), and
 register http://127.0.0.1:8888/callback as a redirect URI on the Spotify app.
 The token is cached under .recordings/spotify/ and refreshed automatically.
 
@@ -39,6 +40,7 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 REDIRECT_URI = "http://127.0.0.1:8888/callback"
 SCOPES = "playlist-read-private playlist-read-collaborative"
 TOKEN_PATH = DEFAULT_WORK_ROOT / "spotify" / "token.json"
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 PLAYLIST_ID = re.compile(r"^[A-Za-z0-9]{22}$")
 ARTIST_TITLE = re.compile(r"\s+[-–—]\s+")
 
@@ -243,15 +245,26 @@ def fetch_playlist(playlist_id: str, token: str, get_json: Callable[[str, str], 
     )
 
 
+def env_file_value(name: str, path: Path = ENV_FILE) -> str | None:
+    """Read NAME=value from the repository's gitignored .env file."""
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        key, separator, value = line.strip().partition("=")
+        if separator and key.strip().removeprefix("export ").strip() == name:
+            return value.strip().strip("'\"") or None
+    return None
+
+
 def load_playlist(source: str, client_id: str | None = None) -> Playlist:
     """Load a Spotify playlist link/URI/ID, or a local "Artist - Title" text file."""
     path = Path(source)
     if path.suffix.lower() == ".txt" and path.is_file():
         return read_tracks_file(path)
     playlist_id = parse_playlist_id(source)
-    client_id = client_id or os.environ.get("SPOTIFY_CLIENT_ID")
+    client_id = client_id or os.environ.get("SPOTIFY_CLIENT_ID") or env_file_value("SPOTIFY_CLIENT_ID")
     if not client_id:
-        raise SystemExit("Set SPOTIFY_CLIENT_ID (or pass --client-id) to read Spotify playlists")
+        raise SystemExit("Add SPOTIFY_CLIENT_ID=<client id> to .env (or set the variable) to read Spotify playlists")
     return fetch_playlist(playlist_id, access_token(client_id))
 
 
