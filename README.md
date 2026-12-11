@@ -70,7 +70,6 @@ removes an excerpt from Learn; All allows reviewing it again.
 - [x] Add an in-browser bass boost / bass solo control for recorded clips
 - [x] Play a full progression twice in every mode
 - [x] Start new excerpts at the first chord's attack, with a short fade-in
-- [ ] Re-export published excerpts so they also start at the first chord's attack
 - [ ] Keep separated bass stems and transcribe the bass line in the recording pipeline
 - [ ] Train a more accurate chord-detection model
 
