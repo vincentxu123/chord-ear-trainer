@@ -41,10 +41,11 @@ exclude the given slot.
 | Tempo / length / key | User settings | Fixed per clip | Fixed per excerpt |
 | Chord vocabulary | Settings toggles | Diatonic | Diatonic plus detected borrowed chords |
 | Chord highlight | Transport schedule | BPM × bar length | Exact detected cue times |
-| Playback end | End of scheduled chords | Exact **two passes** | End of one four-measure excerpt |
+| Playback end | Two passes of the progression | Exact **two passes** | Two passes of the four-measure excerpt |
 
 Recording excerpts use the same HTML audio player but supply exact per-chord
-cue times and stop at the end of one four-measure excerpt. Their answer slots
+cue times; a full play repeats the four-measure excerpt once. Playing from a
+later chord, in any mode, runs once to the end. Answer slots for excerpts
 are grouped by measure because a measure can contain one to four chords.
 
 ### Offline runtime

@@ -243,6 +243,17 @@ class AnalyzeSongTests(unittest.TestCase):
             [(1, "Eb", "major"), (13, "F", "major")],
         )
 
+    def test_playback_cue_accepts_an_attack_just_before_the_boundary(self):
+        bars = build_bars(
+            [1.0, 2.0, 3.0, 4.0, 5.0],
+            [{"start_time": 1.0, "end_time": 5.0, "chord": "C:maj"}],
+        )
+        candidate = build_candidates(bars)[0]
+
+        [snapped] = snap_playback_starts([candidate], [0.9, 0.97, 1.05])
+
+        self.assertEqual(snapped.playback_start, 0.97)
+
     def test_playback_cue_only_snaps_forward_to_nearby_onset(self):
         bars = build_bars(
             [0.0, 1.0, 2.0, 3.0, 4.0],

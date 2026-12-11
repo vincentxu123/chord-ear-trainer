@@ -2,6 +2,9 @@ import * as Tone from 'tone';
 import type { Chord, Exercise } from '../theory/types';
 import { chordToNotes } from '../theory/voicing';
 
+// Matches the two passes of Generated clips and Real Music excerpts.
+const FULL_PLAY_PASSES = 2;
+
 export interface PlayCallbacks {
   onChord?: (index: number) => void;
   onEnd?: () => void;
@@ -45,9 +48,12 @@ export class SynthAudioSource {
     const chordSeconds = beatsPerChord * (60 / tempoBpm);
 
     const firstChord = Math.max(0, Math.min(startIndex, chords.length - 1));
-    chords.slice(firstChord).forEach((chord, offset) => {
-      const index = firstChord + offset;
-      const notes = chordToNotes(chord, exercise.key);
+    // A full play runs the progression twice; playing from a later chord runs
+    // once to the end.
+    const indexes = Array.from({ length: chords.length - firstChord }, (_, offset) => firstChord + offset);
+    const sequence = firstChord === 0 ? Array.from({ length: FULL_PLAY_PASSES }, () => indexes).flat() : indexes;
+    sequence.forEach((index, offset) => {
+      const notes = chordToNotes(chords[index]!, exercise.key);
       transport.schedule((time) => {
         this.sampler.triggerAttackRelease(notes, chordSeconds * 0.95, time);
         if (cb.onChord) draw.schedule(() => cb.onChord!(index), time);
@@ -56,7 +62,7 @@ export class SynthAudioSource {
 
     transport.schedule((time) => {
       if (cb.onEnd) draw.schedule(() => cb.onEnd!(), time);
-    }, `${(chords.length - firstChord) * ticksPerChord}i`);
+    }, `${sequence.length * ticksPerChord}i`);
     transport.start();
   }
 

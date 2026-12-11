@@ -928,7 +928,9 @@ def detect_onsets(audio: Path) -> list[float]:
         onset_envelope=envelope,
         sr=sample_rate,
         hop_length=hop_length,
-        backtrack=False,
+        # Backtracking reports where each attack begins rather than its peak,
+        # so excerpts start before the first chord's attack instead of inside it.
+        backtrack=True,
     )
     return [
         float(value)
@@ -942,16 +944,22 @@ def snap_playback_starts(
     candidates: list[Candidate],
     onsets: list[float],
     max_delay: float = 0.12,
+    max_lead: float = 0.05,
 ) -> list[Candidate]:
-    """Move playback forward to a nearby onset, never before the boundary."""
+    """Start playback at the first chord's attack near the measure boundary.
+
+    Beat tracking can place the boundary slightly after the attack begins, so
+    an attack up to max_lead earlier is accepted; otherwise playback moves
+    forward to an attack within max_delay, or stays on the boundary.
+    """
     snapped: list[Candidate] = []
     for candidate in candidates:
         nearby = [
             onset
             for onset in onsets
-            if candidate.start <= onset <= candidate.start + max_delay
+            if candidate.start - max_lead <= onset <= candidate.start + max_delay
         ]
-        playback_start = min(nearby, default=candidate.start)
+        playback_start = max(0.0, min(nearby, default=candidate.start))
         snapped.append(replace(candidate, playback_start=playback_start))
     return snapped
 

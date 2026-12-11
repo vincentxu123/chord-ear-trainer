@@ -13,9 +13,10 @@ interface PlayCallbacks {
 
 // Tier-2 AudioSource: plays a pre-rendered clip (exercise.media) with an
 // HTMLAudioElement. Slot highlights are derived from playback time using the
-// recording's BPM. Generated files are often ~1s longer than exactly two
-// passes (MusicGen wants whole seconds), so we stop at the exact two-pass
-// boundary instead of waiting for the file to end.
+// recording's BPM or the excerpt's cue times. Generated files are often ~1s
+// longer than exactly two passes (MusicGen wants whole seconds), so we stop at
+// the exact two-pass boundary instead of waiting for the file to end. Song
+// excerpts hold one pass, which a full play repeats.
 export class ClipAudioSource {
   private audio: HTMLAudioElement | null = null;
   private url: string | null = null;
@@ -56,6 +57,9 @@ export class ClipAudioSource {
     const endSec = cueTimes
       ? media.durationSec
       : exactClipDurationSec(chords.length, beatsPerChord, media.bpm, PLAYBACK_PASSES);
+    // Generated files already contain both passes. Song excerpts hold one, so
+    // a full play repeats it; playing from a later chord runs once to the end.
+    let repeatsLeft = cueTimes && firstChord === 0 ? PLAYBACK_PASSES - 1 : 0;
     let last = -1;
     let currentCue = firstChord;
     let finished = false;
@@ -68,8 +72,18 @@ export class ClipAudioSource {
       cb.onEnd?.();
     };
 
+    // Returns true when another pass starts instead of finishing.
+    const repeat = () => {
+      if (finished || repeatsLeft <= 0) return false;
+      repeatsLeft -= 1;
+      currentCue = 0;
+      audio.currentTime = 0;
+      if (audio.paused) void audio.play().catch(finish);
+      return true;
+    };
+
     const tick = () => {
-      if (audio.currentTime >= endSec) {
+      if (audio.currentTime >= endSec && !repeat()) {
         finish();
         return;
       }
@@ -90,7 +104,9 @@ export class ClipAudioSource {
 
     // Fallback if the file is shorter than the theoretical end (shouldn't
     // happen for our generator, but keep the natural ended event).
-    const onEnded = () => finish();
+    const onEnded = () => {
+      if (!repeat()) finish();
+    };
     audio.addEventListener('ended', onEnded);
     this.detach = () => audio.removeEventListener('ended', onEnded);
 

@@ -244,6 +244,11 @@ def deduplicate_entries(
     return unique, duplicate_reasons
 
 
+# A short fade-in keeps an excerpt from opening with a click when its start
+# lands on a sounding note.
+EXCERPT_FADE_IN_SEC = 0.01
+
+
 def export_audio(source: Path, output: Path, start: float, duration: float) -> None:
     subprocess.run(
         [
@@ -259,6 +264,8 @@ def export_audio(source: Path, output: Path, start: float, duration: float) -> N
             "-t",
             f"{duration:.6f}",
             "-vn",
+            "-af",
+            f"afade=t=in:st=0:d={EXCERPT_FADE_IN_SEC}",
             "-codec:a",
             "libmp3lame",
             "-b:a",
